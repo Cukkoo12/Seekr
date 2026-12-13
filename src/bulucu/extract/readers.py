@@ -64,7 +64,7 @@ def read_pdf(path: Path, min_chars: int = 25) -> list[tuple[str, str]]:
             try:
                 for img in page.images:
                     ocr_parts.append(ocr_image_bytes(img.data))
-            except Exception:
+            except Exception:  # noqa: BLE001, S110 - bozuk görüntü sayfayı düşürmesin
                 pass
             ocr = "\n".join(p for p in ocr_parts if p.strip())
             if ocr:

@@ -1,4 +1,3 @@
-import numpy as np
 
 from bulucu.embed.base import HashEmbedder
 from bulucu.index.db import Store
@@ -18,7 +17,7 @@ def make():
 
 
 def test_keyword_turkish_folding():
-    s, e = make()
+    s, _ = make()
     assert search(s, None, "CALISMA")[0].path == "c.txt"      # ASCII yazım
     assert search(s, None, "çalışma")[0].path == "c.txt"
     assert search(s, None, "ISTANBUL")[0].path == "b.txt"     # İ/I katlama

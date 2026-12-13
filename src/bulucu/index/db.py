@@ -91,7 +91,7 @@ class Store:
         self._matrix = None
 
     def stats(self) -> dict[str, int]:
-        q = lambda s: self.con.execute(s).fetchone()[0]  # noqa: E731
+        q = lambda s: self.con.execute(s).fetchone()[0]
         return {"files": q("SELECT COUNT(*) FROM files"), "chunks": q("SELECT COUNT(*) FROM chunks"),
                 "vectors": q("SELECT COUNT(*) FROM vectors")}
 

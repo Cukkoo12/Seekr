@@ -1,8 +1,9 @@
+from pathlib import Path
+
 import docx
 from reportlab.pdfgen import canvas
 
 from bulucu.extract import extract, supported
-from pathlib import Path
 
 
 def test_text_encodings(tmp_path):
@@ -44,8 +45,9 @@ def test_supported():
 def test_image_ocr(tmp_path):
     import pytest
     pytest.importorskip("rapidocr_onnxruntime")
-    from PIL import Image, ImageDraw, ImageFont
     import glob
+
+    from PIL import Image, ImageDraw, ImageFont
     fonts = glob.glob("/usr/share/fonts/**/Liberation*Sans-Regular.ttf", recursive=True) + \
         glob.glob("C:/Windows/Fonts/arial.ttf")
     if not fonts:
