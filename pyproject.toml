@@ -22,7 +22,7 @@ dependencies = [
 
 [project.optional-dependencies]
 gui = ["PySide6-Essentials>=6.6"]
-dev = ["pytest>=8", "ruff>=0.5"]
+dev = ["pytest>=8", "ruff>=0.5", "reportlab>=4"]
 
 [project.scripts]
 bulucu = "bulucu.cli:main"
