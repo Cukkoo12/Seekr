@@ -1,0 +1,26 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e ".[gui,dev]" pyinstaller
+      - run: pytest -q
+      - run: pyinstaller packaging/bulucu.spec --noconfirm --distpath dist --workpath build
+      - name: Inno Setup ile kurulum dosyası
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $v = "${{ github.ref_name }}".TrimStart("v")
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" packaging\installer.iss
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Bulucu-Setup-*.exe
+          generate_release_notes: true
