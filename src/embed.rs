@@ -10,7 +10,12 @@ use tokenizers::{PaddingParams, PaddingStrategy, Tokenizer, TruncationParams};
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 pub const MODEL_ID: &str = "e5-small-lite-1";
-pub const BASE_URL: &str = "https://github.com/Cukkoo12/seekr/releases/download/model-e5-small-lite-1";
+/// Where the model files are downloaded from, in order (Hugging Face is much faster for most
+/// connections; the GitHub release is the backup).
+pub const MIRRORS: [&str; 2] = [
+    "https://huggingface.co/Cukkoo12/seekr-e5-small-lite/resolve/main",
+    "https://github.com/Cukkoo12/seekr/releases/download/model-e5-small-lite-1",
+];
 /// (file name, SHA-256)
 pub const FILES: [(&str, &str); 2] = [
     ("model.onnx", "b4250c8ef123a2ac0dd95c643eca5b98181ea2bf992d8c3e7bb7c787be4a67ab"),
@@ -43,35 +48,63 @@ pub fn download_model(dir: &Path, progress: &mut dyn FnMut(&str, u64, u64)) -> R
             continue;
         }
         let tmp = dir.join(format!("{name}.part"));
-        let resp = agent.get(&format!("{BASE_URL}/{name}")).call()?;
-        let total = resp
-            .headers()
-            .get("content-length")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0);
-        let mut reader = resp.into_body().into_reader();
-        let mut file = std::fs::File::create(&tmp)?;
-        let mut hasher = Sha256::new();
-        let mut buf = vec![0u8; 1 << 20];
-        let mut done = 0u64;
-        loop {
-            let n = reader.read(&mut buf)?;
-            if n == 0 {
-                break;
+        let mut last_err: BoxError = "no download source".into();
+        let mut ok = false;
+        for base in MIRRORS {
+            match fetch(&agent, &format!("{base}/{name}"), &tmp, name, sha256, progress) {
+                Ok(()) => {
+                    ok = true;
+                    break;
+                }
+                Err(e) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    last_err = e; // try the next source
+                }
             }
-            file.write_all(&buf[..n])?;
-            hasher.update(&buf[..n]);
-            done += n as u64;
-            progress(name, done, total);
         }
-        drop(file);
-        let digest: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        if digest != sha256 {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(format!("Checksum mismatch for {name}; the download was discarded.").into());
+        if !ok {
+            return Err(last_err);
         }
         std::fs::rename(&tmp, &dest)?;
+    }
+    Ok(())
+}
+
+/// Download one file to `tmp` and verify its SHA-256.
+fn fetch(
+    agent: &ureq::Agent,
+    url: &str,
+    tmp: &Path,
+    name: &str,
+    sha256: &str,
+    progress: &mut dyn FnMut(&str, u64, u64),
+) -> Result<(), BoxError> {
+    let resp = agent.get(url).call()?;
+    let total = resp
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    let mut reader = resp.into_body().into_reader();
+    let mut file = std::fs::File::create(tmp)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    let mut done = 0u64;
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n])?;
+        hasher.update(&buf[..n]);
+        done += n as u64;
+        progress(name, done, total);
+    }
+    drop(file);
+    let digest: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if digest != sha256 {
+        return Err(format!("Checksum mismatch for {name}; the download was discarded.").into());
     }
     Ok(())
 }

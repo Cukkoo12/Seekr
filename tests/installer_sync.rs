@@ -1,6 +1,6 @@
 //! The installer script downloads the same model files as the app: keep URLs and hashes in sync.
 
-use seekr::embed::{BASE_URL, FILES};
+use seekr::embed::{FILES, MIRRORS};
 
 fn iss() -> String {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/packaging/installer.iss")).unwrap()
@@ -9,7 +9,9 @@ fn iss() -> String {
 #[test]
 fn installer_model_urls_and_hashes_match_the_app() {
     let iss = iss();
-    assert!(iss.contains(BASE_URL));
+    for mirror in MIRRORS {
+        assert!(iss.contains(mirror), "installer is missing {mirror}");
+    }
     for (_, sha) in FILES {
         assert!(iss.contains(sha), "installer is missing {sha}");
     }

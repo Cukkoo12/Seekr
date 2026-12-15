@@ -23,7 +23,7 @@ images (OCR). Built to work well on Turkish documents. One small native program 
   `.pdf` (with page numbers), images and scanned PDF pages via OCR (the built-in Windows OCR engine, which reads Turkish
   letters well; it needs an OCR language installed, Turkish Windows has it).
 - **Local and light:** CPU only, no GPU; everything lives in a single SQLite file. Your data never leaves your machine.
-  The installer is small; the optional ~60 MB model is downloaded once (also possible from the installer).
+  The installer is small; the optional ~60 MB model is downloaded once from Hugging Face (also possible from the installer; GitHub is the backup source).
 - **Quiet, keyboard-friendly interface:** passages first, files second; light and dark follow Windows. `↑` `↓` move, `Enter` opens, `Esc` clears; right-click for *Show in folder*.
 - **English / Türkçe:** the interface and command line follow your Windows language; switch it in the **Folders** panel.
 
@@ -106,7 +106,7 @@ resimlerin (OCR) içini okur. Türkçe belgeler için tasarlandı. Rust ile yaz�
   `.pdf` (sayfa numarasıyla), resimler ve taranmış PDF sayfaları için OCR (Windows'un yerleşik OCR motoru, Türkçe
   harfleri iyi okur; bir OCR dil paketi gerekir, Türkçe Windows'ta vardır).
 - **Yerel ve hafif:** yalnızca CPU; her şey tek bir SQLite dosyasında. Verileriniz bilgisayarınızdan çıkmaz.
-  Kurulum dosyası küçüktür; isteğe bağlı ~60 MB'lık model bir kez indirilir (kurulumdan da indirilebilir).
+  Kurulum dosyası küçüktür; isteğe bağlı ~60 MB'lık model bir kez Hugging Face'ten indirilir (kurulumdan da indirilebilir; GitHub yedek kaynaktır).
 - **Sakin, klavye dostu arayüz:** önce alıntı, sonra dosya; açık/koyu tema Windows'u izler. `↑` `↓` gezinir, `Enter` açar, `Esc` temizler; sağ tık ile *Klasörde göster*.
 - **English / Türkçe:** arayüz ve komut satırı Windows diline uyar; **Klasörler** panelinden değiştirilir.
 

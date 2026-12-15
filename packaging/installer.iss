@@ -1,6 +1,6 @@
-; Inno Setup: ISCC /DAppVersion=0.3.0 packaging\installer.iss  →  dist\Seekr-Setup-<version>.exe
+; Inno Setup: ISCC /DAppVersion=0.3.1 packaging\installer.iss  →  dist\Seekr-Setup-<version>.exe
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.3.1"
 #endif
 
 [Setup]
@@ -57,7 +57,8 @@ Filename: "{app}\Seekr.exe"; Description: "{cm:LaunchProgram,Seekr}"; Flags: now
 [Code]
 // Keep these in sync with src/embed.rs (a test checks it).
 const
-  ModelBaseUrl = 'https://github.com/Cukkoo12/seekr/releases/download/model-e5-small-lite-1';
+  ModelBaseUrlHf = 'https://huggingface.co/Cukkoo12/seekr-e5-small-lite/resolve/main';
+  ModelBaseUrlGh = 'https://github.com/Cukkoo12/seekr/releases/download/model-e5-small-lite-1';
   ModelSha256 = 'b4250c8ef123a2ac0dd95c643eca5b98181ea2bf992d8c3e7bb7c787be4a67ab';
   TokenizerSha256 = 'd828d239de2365de03a558bef98a936d64b4d3bec85b7e11fb50a9b511256f16';
 
@@ -81,28 +82,36 @@ begin
     @OnDownloadProgress);
 end;
 
+// Try one download source; returns True if both files arrived and their checksums matched.
+function TryDownload(const BaseUrl: String): Boolean;
+begin
+  Result := False;
+  DownloadPage.Clear;
+  DownloadPage.Add(BaseUrl + '/model.onnx', 'model.onnx', ModelSha256);
+  DownloadPage.Add(BaseUrl + '/tokenizer.json', 'tokenizer.json', TokenizerSha256);
+  DownloadPage.Show;
+  try
+    try
+      DownloadPage.Download;
+      Result := True;
+    except
+      if not DownloadPage.AbortedByUser then
+        Log('Model download from ' + BaseUrl + ' failed: ' + GetExceptionMessage);
+    end;
+  finally
+    DownloadPage.Hide;
+  end;
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
   if (CurPageID = wpReady) and WizardIsTaskSelected('downloadmodel') then
   begin
-    DownloadPage.Clear;
-    DownloadPage.Add(ModelBaseUrl + '/model.onnx', 'model.onnx', ModelSha256);
-    DownloadPage.Add(ModelBaseUrl + '/tokenizer.json', 'tokenizer.json', TokenizerSha256);
-    DownloadPage.Show;
-    try
-      try
-        DownloadPage.Download;
-        ModelOk := True;
-      except
-        // Offline or checksum problem: finish the installation anyway; the app has a
-        // "Download model" button as a fallback.
-        ModelOk := False;
-        if not DownloadPage.AbortedByUser then
-          Log('Model download failed: ' + GetExceptionMessage);
-      end;
-    finally
-      DownloadPage.Hide;
-    end;
+    // Hugging Face first (fast for most connections), the GitHub release as a backup.
+    // If both fail the installation still finishes; the app has a "Download model" button.
+    ModelOk := TryDownload(ModelBaseUrlHf);
+    if (not ModelOk) and (not DownloadPage.AbortedByUser) then
+      ModelOk := TryDownload(ModelBaseUrlGh);
   end;
 end;
