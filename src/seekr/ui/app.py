@@ -7,10 +7,13 @@ import sys
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QActionGroup, QDesktopServices
+from PySide6.QtCore import QObject, QStandardPaths, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QActionGroup, QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -25,12 +28,75 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from ..config import db_path, load_folders, save_folders, save_settings
+from ..config import db_path, load_folders, load_setting, save_folders, save_settings
 from ..embed.e5 import E5Embedder, download_model, model_ready
 from ..i18n import LANG_NAMES, LANGS, format_location, format_via, get_lang, set_lang, t
 from ..index.db import Store
 from ..index.indexer import index_paths
 from ..search.hybrid import Hit, highlight_spans, search
+
+ICON_PATH = Path(__file__).parent / "assets" / "icon.png"
+
+# (i18n key, Qt location, checked by default)
+SUGGESTED = (
+    ("ui.folder.documents", QStandardPaths.DocumentsLocation, True),
+    ("ui.folder.desktop", QStandardPaths.DesktopLocation, True),
+    ("ui.folder.downloads", QStandardPaths.DownloadLocation, True),
+    ("ui.folder.pictures", QStandardPaths.PicturesLocation, False),
+)
+
+
+def suggested_folders() -> list[tuple[str, str, bool]]:
+    """(label, path, checked) for the usual folders that exist on this machine."""
+    out, seen = [], set()
+    for key, loc, checked in SUGGESTED:
+        path = QStandardPaths.writableLocation(loc)
+        if path and os.path.isdir(path) and os.path.normpath(path) not in seen:
+            seen.add(os.path.normpath(path))
+            out.append((t(key), os.path.normpath(path), checked))
+    return out
+
+
+class WelcomeDialog(QDialog):
+    """First run: pick the folders to search so the app works right away."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(t("ui.welcome.title"))
+        self.setMinimumWidth(520)
+        lay = QVBoxLayout(self)
+        intro = QLabel(t("ui.welcome.text"))
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        self.boxes: list[tuple[QCheckBox, str]] = []
+        for label, path, checked in suggested_folders():
+            self.add_option(f"{label}  —  {path}", path, checked)
+        other = QPushButton(t("ui.welcome.other"))
+        other.clicked.connect(self.pick_other)
+        lay.addWidget(other, 0, Qt.AlignLeft)
+        buttons = QDialogButtonBox()
+        start = buttons.addButton(t("ui.welcome.start"), QDialogButtonBox.AcceptRole)
+        start.setDefault(True)
+        buttons.addButton(t("ui.welcome.skip"), QDialogButtonBox.RejectRole)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay.addWidget(buttons)
+
+    def add_option(self, text: str, path: str, checked: bool):
+        box = QCheckBox(text)
+        box.setChecked(checked)
+        self.layout().insertWidget(1 + len(self.boxes), box)
+        self.boxes.append((box, path))
+
+    def pick_other(self):
+        d = QFileDialog.getExistingDirectory(self, t("ui.pick_folder"))
+        if d:
+            d = os.path.normpath(d)
+            if d not in [p for _, p in self.boxes]:
+                self.add_option(d, d, True)
+
+    def selected(self) -> list[str]:
+        return [p for box, p in self.boxes if box.isChecked()]
 
 
 class Bridge(QObject):
@@ -94,6 +160,8 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"Seekr {__version__}")
+        if ICON_PATH.exists():
+            self.setWindowIcon(QIcon(str(ICON_PATH)))
         self.resize(900, 640)
         self.store = Store(db_path())
         self.embedder: E5Embedder | None = None  # loaded in the background, see start_warmup()
@@ -180,6 +248,9 @@ class MainWindow(QMainWindow):
             self.run_search()  # re-render results in the new language
 
     def retranslate(self):
+        if self.index_is_empty():
+            self.results.clear()
+            self.show_empty_hint()
         self.box.setPlaceholderText(t("ui.placeholder"))
         self.add_btn.setText(t("ui.add_folder"))
         self.reindex_btn.setText(t("ui.reindex"))
@@ -195,9 +266,41 @@ class MainWindow(QMainWindow):
         self.folder_label.setText(t("ui.summary", folders=len(self.folders), files=s["files"],
                                     chunks=s["chunks"], mode=mode))
 
+    def index_is_empty(self) -> bool:
+        return not self.folders and self.store.stats()["files"] == 0
+
+    def show_empty_hint(self):
+        """With no folders the app cannot find anything: say what to do instead of staying blank."""
+        it = QListWidgetItem(t("ui.no_folders_hint"))
+        it.setFlags(Qt.ItemIsEnabled)  # readable (not greyed out), but not selectable
+        font = it.font()
+        font.setPointSize(font.pointSize() + 2)
+        it.setFont(font)
+        self.results.addItem(it)
+
+    def maybe_welcome(self):
+        """On the very first run offer the usual folders so searching works immediately."""
+        if self.folders or load_setting("welcome_done"):
+            return
+        dlg = WelcomeDialog(self)
+        accepted = dlg.exec() == QDialog.Accepted
+        save_settings(welcome_done=True)
+        chosen = dlg.selected() if accepted else []
+        if chosen:
+            self.folders = [*self.folders, *[f for f in chosen if f not in self.folders]]
+            save_folders(self.folders)
+            self.reindex()
+        else:
+            self.run_search()
+
     def run_search(self):
         q = self.box.text().strip()
         self.results.clear()
+        if self.index_is_empty():
+            self.show_empty_hint()
+            if q:
+                self.statusBar().showMessage(t("ui.no_folders_status"))
+            return
         if not q:
             return
         hits = search(self.store, self.embedder, q, 30)
@@ -214,7 +317,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(t("ui.results", n=len(hits)))
 
     def open_item(self, item: QListWidgetItem):
-        QDesktopServices.openUrl(QUrl.fromLocalFile(item.data(Qt.UserRole)))
+        path = item.data(Qt.UserRole)
+        if path:  # the empty-state hint carries no path
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     def add_folder(self):
         d = QFileDialog.getExistingDirectory(self, t("ui.pick_folder"))
@@ -258,8 +363,17 @@ class MainWindow(QMainWindow):
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("Seekr")
+    if sys.platform == "win32":  # own taskbar identity so the Seekr icon is shown, not Python's
+        import contextlib
+        import ctypes
+
+        with contextlib.suppress(Exception):
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Cukkoo12.Seekr")
+    if ICON_PATH.exists():
+        app.setWindowIcon(QIcon(str(ICON_PATH)))
     win = MainWindow()
     win.show()
+    QTimer.singleShot(0, win.maybe_welcome)
     return app.exec()
 
 

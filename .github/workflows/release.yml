@@ -2,6 +2,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:  # manual test build: produces the installer as an artifact, publishes nothing
 permissions:
   contents: write
 jobs:
@@ -20,7 +21,25 @@ jobs:
           choco install innosetup -y --no-progress
           $v = "${{ github.ref_name }}".TrimStart("v")
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" packaging\installer.iss
+      - name: Smoke-test the installer (silent install, then the app's self-test)
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem dist\Seekr-Setup-*.exe).FullName
+          $dir = Join-Path $env:RUNNER_TEMP "SeekrInstalled"
+          Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir","/TASKS=" -Wait
+          $report = Join-Path $env:RUNNER_TEMP "selftest.txt"
+          $env:SEEKR_SELFTEST = $report
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $env:SEEKR_HOME = Join-Path $env:RUNNER_TEMP "seekr-home"
+          Start-Process (Join-Path $dir "Seekr.exe") -Wait
+          Get-Content $report
+          if (Select-String -Path $report -Pattern "^FAIL" -Quiet) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: dist/Seekr-Setup-*.exe
       - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
         with:
           files: dist/Seekr-Setup-*.exe
           generate_release_notes: true

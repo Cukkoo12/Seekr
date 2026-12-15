@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" alt="Seekr logo" width="120"></p>
+
 # Seekr
 
 **A local, offline desktop app that searches inside your files** (Windows first). It combines keyword search

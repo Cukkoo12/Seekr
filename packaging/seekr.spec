@@ -7,6 +7,7 @@ for pkg in ("onnxruntime", "tokenizers"):
     datas += d; binaries += b; hiddenimports += h
 # Windows built-in OCR bindings (namespace packages, so collect them explicitly)
 hiddenimports += collect_submodules("winrt")
+datas += [("../src/seekr/ui/assets/icon.png", "seekr/ui/assets")]
 
 a = Analysis(
     ["launcher.py"],
@@ -34,5 +35,5 @@ a.binaries = [e for e in a.binaries if _keep(e)]
 a.datas = [e for e in a.datas if _keep(e)]
 
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Seekr", console=False)
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Seekr", console=False, icon="seekr.ico")
 coll = COLLECT(exe, a.binaries, a.datas, name="Seekr")

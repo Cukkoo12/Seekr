@@ -55,6 +55,18 @@ STRINGS: dict[str, dict[str, str]] = {
         "ui.indexing": "Indexing: {name}",
         "ui.done": "Done — added {added}, updated {updated}, removed {removed}, errors {errors}",
         "ui.error": "Error: {err}",
+        "ui.welcome.title": "Welcome to Seekr",
+        "ui.welcome.text": "Choose the folders Seekr should search inside. "
+                           "Indexing runs in the background and you can add more folders later.",
+        "ui.welcome.other": "Other folder…",
+        "ui.welcome.start": "Start",
+        "ui.welcome.skip": "Skip",
+        "ui.folder.documents": "Documents",
+        "ui.folder.desktop": "Desktop",
+        "ui.folder.downloads": "Downloads",
+        "ui.folder.pictures": "Pictures (scanned with OCR, slower)",
+        "ui.no_folders_hint": "No folders yet. Click \"Add folder…\" below to choose what Seekr should search.",
+        "ui.no_folders_status": "Add a folder first: nothing is indexed yet.",
     },
     "tr": {
         # --- CLI
@@ -97,6 +109,19 @@ STRINGS: dict[str, dict[str, str]] = {
         "ui.indexing": "İndeksleniyor: {name}",
         "ui.done": "Bitti — eklenen {added}, güncellenen {updated}, silinen {removed}, hata {errors}",
         "ui.error": "Hata: {err}",
+        "ui.welcome.title": "Seekr'a hoş geldiniz",
+        "ui.welcome.text": "Seekr'ın içinde arama yapacağı klasörleri seçin. "
+                           "İndeksleme arka planda çalışır, sonra istediğiniz kadar klasör ekleyebilirsiniz.",
+        "ui.welcome.other": "Başka klasör…",
+        "ui.welcome.start": "Başla",
+        "ui.welcome.skip": "Atla",
+        "ui.folder.documents": "Belgeler",
+        "ui.folder.desktop": "Masaüstü",
+        "ui.folder.downloads": "İndirilenler",
+        "ui.folder.pictures": "Resimler (OCR ile taranır, daha yavaş)",
+        "ui.no_folders_hint": "Henüz klasör yok. Seekr'ın arayacağı klasörü seçmek için aşağıdaki "
+                              "\"Klasör ekle…\" düğmesine basın.",
+        "ui.no_folders_status": "Önce bir klasör ekleyin: henüz hiçbir şey indekslenmedi.",
     },
 }
 

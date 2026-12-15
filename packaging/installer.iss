@@ -17,6 +17,7 @@ SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 UninstallDisplayIcon={app}\Seekr.exe
+SetupIconFile=seekr.ico
 LicenseFile=..\LICENSE
 
 [Languages]
@@ -25,6 +26,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
 Source: "..\dist\Seekr\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+; Semantic-search model, downloaded during setup (see [Code]); skipped if the download did not happen
+Source: "{tmp}\model.onnx"; DestDir: "{localappdata}\Seekr\models\e5-small-lite"; Flags: external ignoreversion; Tasks: downloadmodel; Check: ModelDownloaded
+Source: "{tmp}\tokenizer.json"; DestDir: "{localappdata}\Seekr\models\e5-small-lite"; Flags: external ignoreversion; Tasks: downloadmodel; Check: ModelDownloaded
 
 [Icons]
 Name: "{group}\Seekr"; Filename: "{app}\Seekr.exe"
@@ -32,6 +36,69 @@ Name: "{autodesktop}\Seekr"; Filename: "{app}\Seekr.exe"; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
+Name: "downloadmodel"; Description: "{cm:DownloadModel}"; GroupDescription: "{cm:SemanticSearch}"
+
+[CustomMessages]
+english.DownloadModel=Download the semantic search model now (~60 MB, needs internet)
+english.SemanticSearch=Semantic search:
+turkish.DownloadModel=Anlamsal arama modelini şimdi indir (~60 MB, internet gerekir)
+turkish.SemanticSearch=Anlamsal arama:
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{localappdata}\Seekr\models"
 
 [Run]
 Filename: "{app}\Seekr.exe"; Description: "{cm:LaunchProgram,Seekr}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// Keep these in sync with src/seekr/embed/e5.py (a unit test checks it).
+const
+  ModelBaseUrl = 'https://github.com/Cukkoo12/seekr/releases/download/model-e5-small-lite-1';
+  ModelSha256 = 'b4250c8ef123a2ac0dd95c643eca5b98181ea2bf992d8c3e7bb7c787be4a67ab';
+  TokenizerSha256 = 'd828d239de2365de03a558bef98a936d64b4d3bec85b7e11fb50a9b511256f16';
+
+var
+  DownloadPage: TDownloadWizardPage;
+  ModelOk: Boolean;
+
+function ModelDownloaded: Boolean;
+begin
+  Result := ModelOk;
+end;
+
+function OnDownloadProgress(const Url, FileName: String; const Progress, ProgressMax: Int64): Boolean;
+begin
+  Result := True;
+end;
+
+procedure InitializeWizard;
+begin
+  DownloadPage := CreateDownloadPage(SetupMessage(msgWizardPreparing), SetupMessage(msgPreparingDesc),
+    @OnDownloadProgress);
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (CurPageID = wpReady) and WizardIsTaskSelected('downloadmodel') then
+  begin
+    DownloadPage.Clear;
+    DownloadPage.Add(ModelBaseUrl + '/model.onnx', 'model.onnx', ModelSha256);
+    DownloadPage.Add(ModelBaseUrl + '/tokenizer.json', 'tokenizer.json', TokenizerSha256);
+    DownloadPage.Show;
+    try
+      try
+        DownloadPage.Download;
+        ModelOk := True;
+      except
+        // Offline or checksum problem: finish the installation anyway; the app has a
+        // "Download model" button as a fallback.
+        ModelOk := False;
+        if not DownloadPage.AbortedByUser then
+          Log('Model download failed: ' + GetExceptionMessage);
+      end;
+    finally
+      DownloadPage.Hide;
+    end;
+  end;
+end;
