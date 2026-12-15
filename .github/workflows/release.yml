@@ -22,12 +22,33 @@ jobs:
           Copy-Item $whl "$whl.zip"
           Expand-Archive "$whl.zip" -DestinationPath ort-wheel\x -Force
           Copy-Item ort-wheel\x\onnxruntime\capi\onnxruntime.dll target\release\onnxruntime.dll
+      - name: Sign Seekr.exe (only when a code-signing certificate is configured)
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if (-not $env:PFX_B64) { Write-Host "No signing certificate configured; building unsigned."; exit 0 }
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String($env:PFX_B64))
+          $signtool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1).FullName
+          & $signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /f "$env:RUNNER_TEMP\cert.pfx" /p $env:PFX_PASSWORD target\release\Seekr.exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Build installer with Inno Setup
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
           $v = "${{ github.ref_name }}".TrimStart("v")
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" packaging\installer.iss
+      - name: Sign the installer (only when a code-signing certificate is configured)
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if (-not $env:PFX_B64) { Write-Host "No signing certificate configured; the installer stays unsigned."; exit 0 }
+          $signtool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1).FullName
+          & $signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /f "$env:RUNNER_TEMP\cert.pfx" /p $env:PFX_PASSWORD (Get-ChildItem dist\Seekr-Setup-*.exe).FullName
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Smoke-test the installer (silent install, self-test, command line)
         shell: pwsh
         run: |

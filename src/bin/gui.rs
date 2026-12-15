@@ -9,7 +9,9 @@ use seekr::config::{db_path, load_folders, load_setting, model_dir, save_folders
 use seekr::db::{Matrix, Stats, Store};
 use seekr::embed::{E5Embedder, Embedder, download_model, model_ready};
 use seekr::i18n::{LANGS, format_location, lang, set_lang, t};
-use seekr::indexer::{index_paths, normalize};
+use seekr::indexer::{apply_changes, index_paths, normalize};
+use seekr::update::Release;
+use seekr::watch::FolderWatcher;
 use seekr::search::{Hit, search};
 use seekr::textutil::highlight_spans;
 use serde_json::json;
@@ -27,6 +29,9 @@ enum Msg {
     Status(String),
     WorkerDone,
     Warmed { embedder: Option<Box<E5Embedder>>, matrix: Option<Matrix> },
+    /// the folder watcher updated the index (number of changes)
+    Refreshed(usize),
+    Update(Release),
 }
 
 /// What the background worker should do.
@@ -69,6 +74,12 @@ struct App {
     /// set by the Stop button; the indexing worker checks it between files
     cancel: Arc<AtomicBool>,
     logo: Option<egui::TextureHandle>,
+    watcher: FolderWatcher,
+    update: Option<Release>,
+    update_check: bool,
+    /// SEEKR_SCRIPT: scripted input for automated UI checks, e.g. "30:type=planı;60:key=ArrowDown;90:shot=a.png"
+    script: Vec<(u32, String, String)>,
+    script_frame: u32,
 }
 
 fn suggested_folders() -> Vec<(String, String, bool)> {
@@ -143,6 +154,47 @@ fn column<R>(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::NONE.inner_margin(Margin::symmetric(pad as i8, 0)).show(ui, f).inner
 }
 
+/// Keeps the index fresh: re-reads files that change in the indexed folders.
+fn spawn_watcher(tx: Sender<Msg>, ctx: egui::Context) -> FolderWatcher {
+    let mut embedder: Option<E5Embedder> = None; // the watcher thread has its own model session
+    FolderWatcher::spawn(Duration::from_millis(1500), move |batch| {
+        let dir = model_dir();
+        if embedder.is_none() && model_ready(&dir) {
+            embedder = E5Embedder::new(&dir, None).ok();
+        }
+        let Ok(mut store) = Store::open(db_path()) else { return };
+        let roots: Vec<PathBuf> = load_folders().iter().map(|f| normalize(Path::new(f))).collect();
+        let rep = apply_changes(&mut store, embedder.as_mut().map(|e| e as &mut dyn Embedder), &roots, &batch, &mut |_, _| {});
+        for (path, err) in rep.errors.iter().take(10) {
+            seekr::log::error(&format!("watch: {path}: {err}"));
+        }
+        let n = rep.added + rep.updated + rep.removed;
+        if n > 0 {
+            seekr::log::info(&format!("watch: {} added, {} updated, {} removed", rep.added, rep.updated, rep.removed));
+            let _ = tx.send(Msg::Refreshed(n));
+            ctx.request_repaint();
+        }
+    })
+}
+
+fn parse_script(s: &str) -> Vec<(u32, String, String)> {
+    s.split(';')
+        .filter_map(|step| {
+            let (frame, rest) = step.split_once(':')?;
+            let (action, arg) = rest.split_once('=').unwrap_or((rest, ""));
+            Some((frame.trim().parse().ok()?, action.trim().to_string(), arg.to_string()))
+        })
+        .collect()
+}
+
+fn key_from_name(name: &str) -> Option<(Key, Modifiers)> {
+    let (mods, key) = match name.strip_prefix("Ctrl+") {
+        Some(k) => (Modifiers::COMMAND, k),
+        None => (Modifiers::NONE, name),
+    };
+    Some((Key::from_name(key)?, mods))
+}
+
 fn apply_theme(ctx: &egui::Context, theme: &str) {
     ctx.set_theme(match theme {
         "light" => egui::ThemePreference::Light,
@@ -168,6 +220,7 @@ impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> App {
         theme::install(&cc.egui_ctx);
         let (tx, rx) = channel();
+        let tx_for_watcher = tx.clone();
         let store = Store::open(db_path()).ok();
         let stats = store.as_ref().and_then(|s| s.stats().ok()).unwrap_or_default();
         let mut app = App {
@@ -192,7 +245,14 @@ impl App {
             frames: 0,
             cancel: Arc::new(AtomicBool::new(false)),
             logo: load_logo(&cc.egui_ctx),
+            watcher: spawn_watcher(tx_for_watcher, cc.egui_ctx.clone()),
+            update: None,
+            update_check: load_setting("update_check").and_then(|v| v.as_bool()).unwrap_or(true),
+            script: parse_script(&std::env::var("SEEKR_SCRIPT").unwrap_or_default()),
+            script_frame: 0,
         };
+        app.sync_watcher();
+        app.start_update_check(&cc.egui_ctx);
         if let Ok(q) = std::env::var("SEEKR_DEMO_QUERY") {
             app.query = q;
             app.changed_at = Some(Instant::now());
@@ -211,11 +271,43 @@ impl App {
         if outdated && app.stats.files > 0 && !app.folders.is_empty() && !app.busy {
             let job = Job { index: app.folders.clone(), download: true, ..Default::default() };
             app.start_job(&cc.egui_ctx, job);
+        } else if app.stats.files > 0 && !app.folders.is_empty() && !app.busy && std::env::var_os("SEEKR_SCREENSHOT").is_none() {
+            // catch up on changes made while Seekr was closed (unchanged files are skipped quickly)
+            app.start_job(&cc.egui_ctx, Job { index: app.folders.clone(), ..Default::default() });
         }
         if app.folders.is_empty() && !load_setting("welcome_done").and_then(|v| v.as_bool()).unwrap_or(false) {
             app.welcome = Some(Welcome { items: suggested_folders() });
         }
         app
+    }
+
+    /// Tell the watcher which folders to follow.
+    fn sync_watcher(&self) {
+        self.watcher.set_folders(self.folders.iter().map(|f| normalize(Path::new(f))).collect());
+    }
+
+    /// Once every 12 hours, ask GitHub for the newest version (can be switched off in Settings).
+    fn start_update_check(&mut self, ctx: &egui::Context) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let last = load_setting("update_checked_at").and_then(|v| v.as_u64()).unwrap_or(0);
+        if !self.update_check || now.saturating_sub(last) < 12 * 3600 || std::env::var_os("SEEKR_SCREENSHOT").is_some() {
+            return;
+        }
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(4)); // let the window settle first
+            match seekr::update::check() {
+                Ok(found) => {
+                    save_setting("update_checked_at", json!(now));
+                    seekr::log::info(&format!("update check: {}", found.as_ref().map(|r| r.version.as_str()).unwrap_or("up to date")));
+                    if let Some(r) = found {
+                        let _ = tx.send(Msg::Update(r));
+                        ctx.request_repaint();
+                    }
+                }
+                Err(e) => seekr::log::error(&format!("update check failed: {e}")),
+            }
+        });
     }
 
     fn index_is_empty(&self) -> bool {
@@ -246,6 +338,9 @@ impl App {
         self.hits.clear();
         self.selected = 0;
         let q = self.query.trim().to_string();
+        if q.is_empty() {
+            self.status.clear();
+        }
         if q.is_empty() || self.index_is_empty() {
             return;
         }
@@ -264,6 +359,7 @@ impl App {
             return;
         }
         self.busy = true;
+        self.watcher.pause(true);
         self.status = t("ui.scanning", &[]);
         self.cancel.store(false, Ordering::Relaxed);
         let (tx, ctx, cancel) = (self.tx.clone(), ctx.clone(), self.cancel.clone());
@@ -323,6 +419,13 @@ impl App {
                             true,
                             Some(&cancel),
                         );
+                        for (path, err) in rep.errors.iter().take(20) {
+                            seekr::log::error(&format!("index: {path}: {err}"));
+                        }
+                        seekr::log::info(&format!(
+                            "index: {} added, {} updated, {} removed, {} skipped, {} errors",
+                            rep.added, rep.updated, rep.removed, rep.skipped, rep.errors.len()
+                        ));
                         if cancel.load(Ordering::Relaxed) {
                             say(t("ui.stopped", &[]));
                         } else if !download_failed {
@@ -353,6 +456,7 @@ impl App {
             if !self.folders.contains(&d) {
                 self.folders.push(d.clone());
                 save_folders(&self.folders);
+                self.sync_watcher();
                 self.start_job(ctx, Job { index: vec![d], download: true, ..Default::default() });
             }
         }
@@ -362,8 +466,19 @@ impl App {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Status(s) => self.status = s,
+                Msg::Refreshed(n) => {
+                    self.store = Store::open(db_path()).ok();
+                    self.stats = self.store.as_ref().and_then(|s| s.stats().ok()).unwrap_or_default();
+                    self.start_warmup(ctx);
+                    self.status = t("ui.watching", &[("n", &n.to_string())]);
+                    if !self.query.trim().is_empty() {
+                        self.run_search();
+                    }
+                }
+                Msg::Update(r) => self.update = Some(r),
                 Msg::WorkerDone => {
                     self.busy = false;
+                    self.watcher.pause(false);
                     self.store = Store::open(db_path()).ok();
                     self.stats = self.store.as_ref().and_then(|s| s.stats().ok()).unwrap_or_default();
                     self.start_warmup(ctx); // reload the matrix (and the model if it was just downloaded)
@@ -441,6 +556,7 @@ impl App {
                     }
                 }
                 save_folders(&self.folders);
+                self.sync_watcher();
                 self.start_job(ctx, Job { index: self.folders.clone(), download: true, ..Default::default() });
             }
         }
@@ -519,6 +635,7 @@ impl App {
         if let Some(f) = remove {
             self.folders.retain(|x| *x != f);
             save_folders(&self.folders);
+            self.sync_watcher();
             self.start_job(ctx, Job { remove: vec![f], ..Default::default() });
         }
     }
@@ -560,7 +677,25 @@ impl App {
                         }
                     }
                 });
-                ui.add_space(20.0);
+                ui.add_space(14.0);
+                if ui.checkbox(&mut self.update_check, t("ui.updates", &[])).changed() {
+                    save_setting("update_check", json!(self.update_check));
+                }
+                ui.label(RichText::new(t("ui.updates.hint", &[])).color(p.ink3).size(12.0));
+                ui.add_space(16.0);
+                ui.label(RichText::new(t("ui.about", &[])).color(p.ink3).size(12.5));
+                ui.add_space(2.0);
+                ui.label(RichText::new(format!("Seekr {}", seekr::VERSION)).color(p.ink2));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 20.0;
+                    if ui.add(egui::Button::new(RichText::new(t("ui.open_data", &[])).color(p.accent)).frame(false)).clicked() {
+                        let _ = open::that(seekr::config::data_dir());
+                    }
+                    if ui.add(egui::Button::new(RichText::new(t("ui.open_log", &[])).color(p.accent)).frame(false)).clicked() {
+                        let _ = open::that(seekr::log::path());
+                    }
+                });
+                ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.add(egui::Button::new(t("ui.close", &[])).frame(false)).clicked() {
@@ -757,6 +892,13 @@ impl App {
                 let mode = if self.embedder.is_some() { t("ui.footer.semantic_on", &[]) } else { t("ui.footer.semantic_off", &[]) };
                 ui.label(small(mode));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some(r) = &self.update {
+                        let label = format!("{}  {}", t("ui.update_available", &[("v", &r.version)]), t("ui.update_download", &[]));
+                        if ui.add(egui::Button::new(RichText::new(label).size(12.0).color(p.accent)).frame(false)).clicked() {
+                            let _ = open::that(&r.url);
+                        }
+                        ui.add_space(12.0);
+                    }
                     ui.add(egui::Label::new(small(self.status.clone())).truncate());
                 });
             }
@@ -765,6 +907,10 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma)) && self.welcome.is_none() {
+            self.settings_open = !self.settings_open; // Ctrl+, opens Settings, like many desktop apps
+            self.sheet_open = false;
+        }
         if self.welcome.is_some() || self.sheet_open || self.settings_open {
             return;
         }
@@ -803,6 +949,39 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Scripted input (SEEKR_SCRIPT) for automated checks of the real window.
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.script_frame += 1;
+        let frame = self.script_frame;
+        for (at, action, arg) in self.script.clone() {
+            if at != frame {
+                continue;
+            }
+            match action.as_str() {
+                "type" => raw_input.events.push(egui::Event::Text(arg)),
+                "key" => {
+                    if let Some((key, modifiers)) = key_from_name(&arg) {
+                        for pressed in [true, false] {
+                            raw_input.events.push(egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers });
+                        }
+                    }
+                }
+                "shot" => ctx.request_screenshot(move |img| {
+                    let [w, h] = img.size();
+                    let rgba: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
+                    if let Some(buf) = image::RgbaImage::from_raw(w as u32, h as u32, rgba) {
+                        let _ = buf.save(&arg);
+                    }
+                }),
+                "exit" => seekr::exit_now(0),
+                _ => {}
+            }
+        }
+        if !self.script.is_empty() {
+            ctx.request_repaint();
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let p = pal(&ctx);
@@ -815,7 +994,8 @@ impl eframe::App for App {
             if self.frames == 10 && std::env::var_os("SEEKR_OPEN_SETTINGS").is_some() {
                 self.settings_open = true;
             }
-            if self.frames == 60 {
+            let shot_frame = std::env::var("SEEKR_SHOT_FRAME").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+            if self.frames == shot_frame {
                 ctx.request_screenshot(move |img| {
                     let [w, h] = img.size();
                     let rgba: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
@@ -889,6 +1069,7 @@ fn attach_console() {
 fn attach_console() {}
 
 fn main() -> eframe::Result {
+    seekr::log::init();
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 1 {
         // `Seekr.exe index|search|model|stats ...` runs the command-line interface

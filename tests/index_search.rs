@@ -154,3 +154,72 @@ fn extractor_version_change_rebuilds_the_index() {
     assert!(store.ensure_extractor("2").unwrap()); // old rows may hold text the new extractor reads differently
     assert_eq!(store.stats().unwrap().files, 0);
 }
+
+/// Embedder whose vectors are chosen by hand so cosine similarities are known exactly.
+struct Fixed;
+
+impl Embedder for Fixed {
+    fn model_id(&self) -> &str {
+        "fixed"
+    }
+    fn embed_passages(&mut self, _: &[String]) -> Result<Vec<Vec<f32>>, seekr::embed::BoxError> {
+        Ok(vec![])
+    }
+    fn embed_query(&mut self, _: &str) -> Result<Vec<f32>, seekr::embed::BoxError> {
+        Ok(vec![1.0, 0.0])
+    }
+}
+
+fn unit_at(cos: f32) -> Vec<f32> {
+    vec![cos, (1.0 - cos * cos).sqrt()]
+}
+
+#[test]
+fn weak_semantic_matches_are_not_shown() {
+    let mut store = Store::memory().unwrap();
+    for (name, cos) in [("best", 0.95f32), ("close", 0.93), ("gap", 0.88), ("floor", 0.75)] {
+        store.add_file(name, 1.0, 1, "txt", &[(String::new(), format!("belge {name} içeriği"))], Some(&[unit_at(cos)])).unwrap();
+    }
+    let hits = search(&mut store, Some(&mut Fixed), "anlamsal sorgu", 10).unwrap();
+    let names: Vec<&str> = hits.iter().map(|h| h.path.as_str()).collect();
+    assert_eq!(names, vec!["best", "close"], "0.88 is >0.04 below the best match, 0.75 is under the floor");
+    // a keyword match is always kept, whatever its cosine
+    let hits = search(&mut store, Some(&mut Fixed), "floor", 10).unwrap();
+    assert!(hits.iter().any(|h| h.path == "floor"));
+}
+
+#[test]
+fn watcher_reports_changes_and_they_can_be_applied() {
+    use seekr::indexer::apply_changes;
+    use seekr::watch::FolderWatcher;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    let dir = std::env::temp_dir().join(format!("seekr-watch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let seen: Arc<Mutex<Vec<std::path::PathBuf>>> = Arc::new(Mutex::new(vec![]));
+    let sink = seen.clone();
+    let watcher = FolderWatcher::spawn(Duration::from_millis(400), move |batch| sink.lock().unwrap().extend(batch));
+    watcher.set_folders(vec![dir.clone()]);
+    std::thread::sleep(Duration::from_millis(500));
+
+    let file = write(&dir, "yeni.txt", "Yeni eklenen belge: gece yarısı toplantısı");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !seen.lock().unwrap().iter().any(|p| p.ends_with("yeni.txt")) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(seen.lock().unwrap().iter().any(|p| p.ends_with("yeni.txt")), "the watcher never reported the new file");
+
+    // applying the batch makes the file searchable, without a full scan
+    let mut store = Store::memory().unwrap();
+    store.ensure_extractor(seekr::EXTRACTOR_VERSION).unwrap();
+    let rep = apply_changes(&mut store, None, &[dir.clone()], &[file.clone()], &mut |_, _| {});
+    assert_eq!(rep.added, 1);
+    assert_eq!(search(&mut store, None, "gece yarısı", 5).unwrap().len(), 1);
+    std::fs::remove_file(&file).unwrap();
+    let rep = apply_changes(&mut store, None, &[dir.clone()], &[file], &mut |_, _| {});
+    assert_eq!(rep.removed, 1);
+    assert!(search(&mut store, None, "gece yarısı", 5).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}

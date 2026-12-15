@@ -72,6 +72,7 @@ impl Store {
         con.execute_batch("PRAGMA foreign_keys=ON;")?;
         con.execute_batch(SCHEMA)?;
         con.execute_batch("PRAGMA synchronous=NORMAL;")?;
+        con.busy_timeout(std::time::Duration::from_secs(10))?; // the window, the watcher and a full scan may write at once
         Ok(Store { con, path, matrix: None })
     }
 
@@ -128,6 +129,10 @@ impl Store {
     }
 
     // --- files ---
+    pub fn file_state(&self, path: &str) -> Option<(f64, i64)> {
+        self.con.query_row("SELECT mtime, size FROM files WHERE path=?1", [path], |r| Ok((r.get(0)?, r.get(1)?))).ok()
+    }
+
     pub fn all_file_states(&self) -> Result<HashMap<String, (f64, i64)>> {
         let mut st = self.con.prepare("SELECT path, mtime, size FROM files")?;
         let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, f64>(1)?, r.get::<_, i64>(2)?))))?;

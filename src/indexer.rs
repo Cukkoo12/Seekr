@@ -59,6 +59,74 @@ fn mtime_secs(md: &std::fs::Metadata) -> f64 {
     md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
+/// True for paths Seekr never indexes: its own data folder, temp files, and anything inside a
+/// hidden or skipped folder *below* the indexed `root` (a root itself may live in AppData).
+fn is_ignored(path: &Path, root: &Path) -> bool {
+    if path.starts_with(crate::config::data_dir()) {
+        return true;
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    if name.starts_with("~$") || name.starts_with('.') || name.ends_with(".tmp") || name.ends_with(".part") || name == "Thumbs.db" {
+        return true;
+    }
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    rel.components().any(|c| {
+        let n = c.as_os_str().to_string_lossy();
+        SKIP_DIRS.contains(&n.as_ref()) || n.starts_with('.')
+    })
+}
+
+/// Apply file-system changes: re-read changed files, drop deleted ones. Cheap compared with a
+/// full scan, so Seekr can keep the index fresh while you work. Does nothing if the index was
+/// built by another model or extractor (a full re-index handles that).
+pub fn apply_changes(
+    store: &mut Store,
+    mut embedder: Option<&mut (dyn Embedder + '_)>,
+    roots: &[PathBuf],
+    paths: &[PathBuf],
+    progress: &mut dyn FnMut(&str, bool),
+) -> Report {
+    let mut rep = Report::default();
+    if store.meta_get("extractor").as_deref() != Some(crate::EXTRACTOR_VERSION) {
+        return rep;
+    }
+    if let Some(e) = embedder.as_deref() {
+        if store.meta_get("embedder").as_deref() != Some(e.model_id()) {
+            return rep;
+        }
+    }
+    let mut files: Vec<PathBuf> = Vec::new();
+    for p in paths {
+        let Some(root) = roots.iter().find(|r| p.starts_with(r)) else { continue };
+        if is_ignored(p, root) {
+            continue;
+        }
+        if p.is_dir() {
+            files.extend(iter_files(std::slice::from_ref(p)));
+        } else if p.is_file() {
+            if supported(p) {
+                files.push(p.clone());
+            }
+        } else {
+            // gone: a deleted file, or a deleted/renamed folder
+            match store.remove_under(&p.to_string_lossy()) {
+                Ok(n) => rep.removed += n,
+                Err(e) => rep.errors.push((p.to_string_lossy().to_string(), e.to_string())),
+            }
+        }
+    }
+    files.sort();
+    files.dedup();
+    for f in files {
+        let key = f.to_string_lossy().to_string();
+        let old = store.file_state(&key);
+        if let Err(e) = process(store, embedder.as_deref_mut(), &f, &key, old.as_ref(), &mut rep, progress) {
+            rep.errors.push((key, e.to_string()));
+        }
+    }
+    rep
+}
+
 /// Index a single file. Returns false if no text could be extracted.
 pub fn index_file(
     store: &mut Store,

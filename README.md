@@ -24,7 +24,9 @@ images (OCR). Built to work well on Turkish documents. One small native program 
   letters well; it needs an OCR language installed, Turkish Windows has it).
 - **Local and light:** CPU only, no GPU; everything lives in a single SQLite file. Your data never leaves your machine.
   The installer is small; the optional ~60 MB model is downloaded once from Hugging Face (also possible from the installer; GitHub is the backup source).
-- **Quiet, keyboard-friendly interface:** passages first, files second; light and dark follow Windows. `↑` `↓` move, `Enter` opens, `Esc` clears; right-click for *Show in folder*.
+- **Always up to date:** Seekr watches your folders and re-reads files as they change; changes made while it was closed are picked up at the next start.
+- **Relevant results only:** semantic matches below a calibrated similarity are hidden, so you see a few good results instead of 50 weak ones (measured with `cargo run --release --example eval_relevance`).
+- **Quiet, keyboard-friendly interface:** passages first, files second; light and dark follow Windows. `↑` `↓` move, `Enter` opens, `Esc` clears, `Ctrl+,` opens Settings; right-click for *Show in folder*.
 - **English / Türkçe:** the interface and command line follow your Windows language; switch it in the **Folders** panel.
 
 ### Install
@@ -76,6 +78,17 @@ cargo build --release       # target\release\Seekr.exe
 Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`, which tests, builds, installs and self-checks the Windows
 installer and publishes it as a release. `tools/` holds the Python helper scripts for the model and the logo.
 
+### Privacy
+
+Everything stays on your computer. The only network traffic is the one-time model download and, unless you switch it off in
+**Settings**, one small request per day to GitHub asking for the latest version number. A log with technical messages (never
+file contents) is kept in `%LOCALAPPDATA%\Seekr\seekr.log`; **Settings → About** opens it.
+
+### Code signing
+
+Release builds are signed automatically when the repository has the secrets `WINDOWS_CERT_PFX_BASE64` (a base64-encoded code-signing
+certificate) and `WINDOWS_CERT_PASSWORD`. Without them the installer is unsigned and Windows shows an "unknown publisher" warning.
+
 ### Status and known limitations
 
 - Scanned PDFs: JPEG and raw RGB/gray page images are OCR'd; fax-style (CCITT/JBIG2) and JPEG 2000 images are skipped.
@@ -107,7 +120,9 @@ resimlerin (OCR) içini okur. Türkçe belgeler için tasarlandı. Rust ile yaz�
   harfleri iyi okur; bir OCR dil paketi gerekir, Türkçe Windows'ta vardır).
 - **Yerel ve hafif:** yalnızca CPU; her şey tek bir SQLite dosyasında. Verileriniz bilgisayarınızdan çıkmaz.
   Kurulum dosyası küçüktür; isteğe bağlı ~60 MB'lık model bir kez Hugging Face'ten indirilir (kurulumdan da indirilebilir; GitHub yedek kaynaktır).
-- **Sakin, klavye dostu arayüz:** önce alıntı, sonra dosya; açık/koyu tema Windows'u izler. `↑` `↓` gezinir, `Enter` açar, `Esc` temizler; sağ tık ile *Klasörde göster*.
+- **Hep güncel:** Seekr klasörlerini izler ve dosyalar değişince yeniden okur; kapalıyken yapılan değişiklikler bir sonraki açılışta alınır.
+- **Yalnızca alakalı sonuçlar:** belli bir benzerliğin altındaki anlam eşleşmeleri gizlenir; 50 zayıf sonuç yerine birkaç iyi sonuç görürsünüz (`cargo run --release --example eval_relevance` ile ölçüldü).
+- **Sakin, klavye dostu arayüz:** önce alıntı, sonra dosya; açık/koyu tema Windows'u izler. `↑` `↓` gezinir, `Enter` açar, `Esc` temizler, `Ctrl+,` Ayarlar'ı açar; sağ tık ile *Klasörde göster*.
 - **English / Türkçe:** arayüz ve komut satırı Windows diline uyar; **Klasörler** panelinden değiştirilir.
 
 ### Kurulum

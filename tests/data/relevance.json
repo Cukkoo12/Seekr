@@ -1,0 +1,924 @@
+{
+ "passages": [
+  {
+   "id": "tr00",
+   "text": "Modemi yeniden başlatmak ve kabloları kontrol etmek bağlantı hızı sorunlarının çoğunu çözer; olmazsa servis sağlayıcınızı arayın."
+  },
+  {
+   "id": "tr01",
+   "text": "Konut kiralarında yıllık artış oranı, kira sözleşmesinin yenilendiği dönemde tüketici fiyat endeksinin on iki aylık ortalamasını geçemez."
+  },
+  {
+   "id": "tr02",
+   "text": "Son ödeme tarihinden sonra yapılan ödemelere gecikme faizi uygulanır ve uzun süre ödenmeyen aboneliklerde hizmet kesilebilir."
+  },
+  {
+   "id": "tr03",
+   "text": "Yumurta, tam buğday ekmeği, taze meyve ve süt çocukların güne enerjik başlaması için dengeli bir kahvaltı oluşturur."
+  },
+  {
+   "id": "tr04",
+   "text": "Haftalık proje toplantısının tutanağı toplantıdan sonraki bir saat içinde ekibe e-posta ile gönderilecek, aksiyon maddeleri sorumlularıyla birlikte listelenecektir."
+  },
+  {
+   "id": "tr05",
+   "text": "Yıllık bütçe raporu personel giderleri, kira, yazılım lisansları, pazarlama harcamaları ve beklenmeyen masraflar için ayrılan ödeneği ayrıntılı olarak gösterir."
+  },
+  {
+   "id": "tr06",
+   "text": "Boğaz köprüleri, E-5 ve TEM otoyolu sabah ve akşam saatlerinde şehrin en yoğun trafiğinin yaşandığı güzergahlardır."
+  },
+  {
+   "id": "tr07",
+   "text": "Yüksek çözünürlüklü görselleri sıkıştırarak ve gömülü yazı tiplerini azaltarak PDF belgelerinin dosya boyutunu önemli ölçüde düşürebilirsiniz."
+  },
+  {
+   "id": "tr08",
+   "text": "Yetersiz bellek, aşırı ısınan işlemci veya arka planda çalışan çok sayıda program sistemin yanıt vermemesine yol açabilir."
+  },
+  {
+   "id": "tr09",
+   "text": "İşe yeni başlayan personele ilk gün bilgisayar, kimlik kartı ve eğitim programı verilir; yöneticisi onu ekiple tanıştırır."
+  },
+  {
+   "id": "tr10",
+   "text": "Okuduğunuz kitapları köy okullarına ve halk kütüphanelerine bağışlayarak çocukların okumaya erişimine katkıda bulunabilirsiniz."
+  },
+  {
+   "id": "tr11",
+   "text": "Meteoroloji yarın için kuvvetli rüzgar ve sağanak yağış uyarısı yaptı, sıcaklıkların beş derece düşmesi bekleniyor."
+  },
+  {
+   "id": "tr12",
+   "text": "Taraflardan biri sözleşme hükümlerine aykırı davranırsa, diğer taraf otuz gün önceden yazılı bildirimde bulunarak sözleşmeyi feshedebilir."
+  },
+  {
+   "id": "tr13",
+   "text": "Öğrenci belgenizi sisteme yükleyerek toplu taşımada ve müzelerde geçerli olan indirimli bilet haklarından yararlanabilirsiniz."
+  },
+  {
+   "id": "tr14",
+   "text": "Ekran parlaklığını azaltmak, kullanılmayan uygulamaları kapatmak ve pil tasarruf modunu açmak şarjın daha uzun dayanmasını sağlar."
+  },
+  {
+   "id": "tr15",
+   "text": "Python okunabilir söz dizimi sayesinde yeni başlayanlar için uygundur ve veri analizi, web geliştirme ve yapay zeka alanlarında yaygın kullanılır."
+  },
+  {
+   "id": "tr16",
+   "text": "Maaşlar her ayın yirmi beşinde banka hesaplarına yatırılır; resmi tatile denk gelirse bir önceki iş günü ödeme yapılır."
+  },
+  {
+   "id": "tr17",
+   "text": "Sarsıntı sırasında çök, kapan, tutun hareketini uygulayın; asansör kullanmayın ve sarsıntı bitince binayı güvenli şekilde terk edin."
+  },
+  {
+   "id": "tr18",
+   "text": "Müşteri memnuniyeti birimi şikayeti kaydeder, ilgili departmana iletir ve en geç beş iş günü içinde yazılı yanıt verir."
+  },
+  {
+   "id": "tr19",
+   "text": "Seyahat sigortası yurt dışında hastalık, bagaj kaybı, uçuş iptali ve acil tıbbi tahliye gibi beklenmedik giderleri teminat altına alır."
+  },
+  {
+   "id": "tr20",
+   "text": "Ofisimiz hafta içi sabah dokuzdan akşam beşe kadar açıktır; cumartesi ve pazar günleri kapalıdır."
+  },
+  {
+   "id": "tr21",
+   "text": "Un, su, maya ve tuzu karıştırıp yoğurun, iki saat mayalandırdıktan sonra iki yüz elli derecede kırk dakika pişirin."
+  },
+  {
+   "id": "tr22",
+   "text": "Diş ağrısında ılık tuzlu suyla gargara yapmak geçici rahatlama sağlar ancak kalıcı çözüm için bir diş hekimine başvurmak gerekir."
+  },
+  {
+   "id": "tr23",
+   "text": "Üniversite giriş sınavının sonuçları ölçme merkezinin internet sitesinden temmuz ayının ilk haftasında ilan edilecektir."
+  },
+  {
+   "id": "tr24",
+   "text": "Led ampuller kullanmak, bekleme modundaki cihazları fişten çekmek ve enerji sınıfı yüksek ürünler seçmek elektrik tüketimini azaltır."
+  },
+  {
+   "id": "tr25",
+   "text": "Yönetim kurulu kararıyla projenin teslim tarihi mart sonundan nisan ortasına ertelendi, ek bütçe talebi ise reddedildi."
+  },
+  {
+   "id": "tr26",
+   "text": "Kedilerde iştah kaybı stres, diş problemleri veya sindirim sorunlarından kaynaklanabilir; iki günden uzun sürerse veterinere götürün."
+  },
+  {
+   "id": "tr27",
+   "text": "Pasaport başvurusu için nüfus cüzdanı, iki adet biyometrik fotoğraf ve harç makbuzu ile birlikte nüfus müdürlüğüne gidilmelidir."
+  },
+  {
+   "id": "tr28",
+   "text": "Diş derinliği bir buçuk milimetrenin altına düşen veya yan duvarında çatlaklar görülen lastikler güvenlik açısından hemen değiştirilmelidir."
+  },
+  {
+   "id": "tr29",
+   "text": "İki saat içinde yapılan aktarmalarda ikinci biniş için ücretin yarısı alınır, kartınızdaki bakiye otomatik olarak düşülür."
+  },
+  {
+   "id": "en00",
+   "text": "Restarting the router and checking the cables fixes most connection speed problems; if not, contact your service provider."
+  },
+  {
+   "id": "en01",
+   "text": "Annual increases in residential rent cannot exceed the twelve month average of the consumer price index at the time of renewal."
+  },
+  {
+   "id": "en02",
+   "text": "Payments made after the due date incur late fees, and subscriptions left unpaid for a long time may be suspended."
+  },
+  {
+   "id": "en03",
+   "text": "Eggs, whole grain bread, fresh fruit and milk make a balanced breakfast that helps children start the day with energy."
+  },
+  {
+   "id": "en04",
+   "text": "The minutes of the weekly project meeting will be emailed to the team within one hour, listing action items with their owners."
+  },
+  {
+   "id": "en05",
+   "text": "The annual budget report details allocations for payroll, rent, software licenses, marketing spend and unexpected expenses."
+  },
+  {
+   "id": "en06",
+   "text": "The bridges, the main highway and the ring road see the heaviest congestion during the morning and evening rush hours."
+  },
+  {
+   "id": "en07",
+   "text": "You can greatly reduce the size of a PDF by compressing high resolution images and limiting the number of embedded fonts."
+  },
+  {
+   "id": "en08",
+   "text": "Insufficient memory, an overheating processor or many programs running in the background can make the system stop responding."
+  },
+  {
+   "id": "en09",
+   "text": "On the first day new staff receive a laptop, an access card and a training plan, and their manager introduces them to the team."
+  },
+  {
+   "id": "en10",
+   "text": "You can donate books you have read to rural schools and public libraries to help children gain access to reading."
+  },
+  {
+   "id": "en11",
+   "text": "The forecast warns of strong winds and heavy showers tomorrow, with temperatures expected to drop by five degrees."
+  },
+  {
+   "id": "en12",
+   "text": "If one party breaches the terms, the other party may terminate the agreement by giving thirty days written notice."
+  },
+  {
+   "id": "en13",
+   "text": "Upload your student certificate to the system to benefit from reduced fares on public transport and discounted museum tickets."
+  },
+  {
+   "id": "en14",
+   "text": "Lowering the screen brightness, closing unused apps and turning on battery saver mode make the charge last longer."
+  },
+  {
+   "id": "en15",
+   "text": "Python has readable syntax that suits beginners and is widely used in data analysis, web development and artificial intelligence."
+  },
+  {
+   "id": "en16",
+   "text": "Salaries are deposited into bank accounts on the twenty fifth of each month, or the previous business day if it falls on a holiday."
+  },
+  {
+   "id": "en17",
+   "text": "Drop, cover and hold on during shaking, avoid elevators, and leave the building safely once the shaking stops."
+  },
+  {
+   "id": "en18",
+   "text": "The customer care team logs the complaint, forwards it to the relevant department and replies in writing within five business days."
+  },
+  {
+   "id": "en19",
+   "text": "Travel insurance covers unexpected costs abroad such as illness, lost luggage, flight cancellation and emergency medical evacuation."
+  },
+  {
+   "id": "en20",
+   "text": "Our office is open from nine in the morning until five in the afternoon on weekdays and closed on weekends."
+  },
+  {
+   "id": "en21",
+   "text": "Mix flour, water, yeast and salt, knead, let the dough rise for two hours, then bake for forty minutes in a hot oven."
+  },
+  {
+   "id": "en22",
+   "text": "Rinsing with warm salt water gives temporary relief from a toothache, but a dentist is needed for a lasting solution."
+  },
+  {
+   "id": "en23",
+   "text": "The results of the university entrance exam will be published on the assessment center website in the first week of July."
+  },
+  {
+   "id": "en24",
+   "text": "Using LED bulbs, unplugging devices on standby and choosing high efficiency appliances will lower your electricity consumption."
+  },
+  {
+   "id": "en25",
+   "text": "By decision of the board the delivery date was moved from the end of March to mid April, and the extra budget request was rejected."
+  },
+  {
+   "id": "en26",
+   "text": "Loss of appetite in cats can come from stress, dental problems or digestive trouble; see a vet if it lasts more than two days."
+  },
+  {
+   "id": "en27",
+   "text": "To apply for a passport bring your identity card, two biometric photographs and the fee receipt to the registry office."
+  },
+  {
+   "id": "en28",
+   "text": "Tires with tread depth below one and a half millimeters or cracks in the sidewall should be replaced immediately for safety."
+  },
+  {
+   "id": "en29",
+   "text": "For transfers made within two hours, half the fare is charged on the second boarding and deducted from your card balance."
+  },
+  {
+   "id": "dtr00",
+   "text": "Fenerbahçe ligin son haftasında deplasmanda berabere kalarak şampiyonluk umutlarını sürdürdü."
+  },
+  {
+   "id": "dtr01",
+   "text": "Mantı hamurunu ince açıp küçük karelere kesin, içine kıymalı harcı koyup kenarlarını birleştirin."
+  },
+  {
+   "id": "dtr02",
+   "text": "Osmanlı İmparatorluğu'nda lonca teşkilatı esnaf ve zanaatkarların denetimini sağlıyordu."
+  },
+  {
+   "id": "dtr03",
+   "text": "Güneş sistemindeki en büyük gezegen Jüpiter'dir ve altmış yediden fazla uydusu vardır."
+  },
+  {
+   "id": "dtr04",
+   "text": "Sabah koşusu kalp sağlığını güçlendirir ve gün boyu zihni daha dinç tutar."
+  },
+  {
+   "id": "dtr05",
+   "text": "Bahçedeki domates fideleri için güneş alan, iyi drene olan bir toprak seçmek gerekir."
+  },
+  {
+   "id": "dtr06",
+   "text": "Yeni çıkan romanın ana karakteri, çocukluğunu geçirdiği Ege kasabasına yıllar sonra geri döner."
+  },
+  {
+   "id": "dtr07",
+   "text": "Piyano çalışırken parmak numaralarına dikkat etmek hızlı ilerlemeyi kolaylaştırır."
+  },
+  {
+   "id": "dtr08",
+   "text": "Kapadokya'daki peri bacaları volkanik tüflerin binlerce yıl boyunca aşınmasıyla oluşmuştur."
+  },
+  {
+   "id": "dtr09",
+   "text": "Okyanus akıntıları dünyanın iklimini dengeleyen büyük bir ısı taşıma sistemidir."
+  },
+  {
+   "id": "dtr10",
+   "text": "Yağlı boya tablolarda katmanlar kurudukça üst üste sürülür ve eser derinlik kazanır."
+  },
+  {
+   "id": "dtr11",
+   "text": "Akıllı saatler adım sayısını, uyku düzenini ve nabzı sürekli olarak izleyebilir."
+  },
+  {
+   "id": "den00",
+   "text": "The football club secured promotion on the final day with a late goal from its young striker."
+  },
+  {
+   "id": "den01",
+   "text": "Fold the dumpling dough into small squares, fill with minced meat and pinch the edges together."
+  },
+  {
+   "id": "den02",
+   "text": "Medieval guilds regulated trade by controlling who could practice a craft in each town."
+  },
+  {
+   "id": "den03",
+   "text": "Jupiter is the largest planet in the solar system and has more than sixty moons."
+  },
+  {
+   "id": "den04",
+   "text": "Morning runs strengthen the heart and keep the mind sharp throughout the day."
+  },
+  {
+   "id": "den05",
+   "text": "Tomato seedlings need a sunny spot with well drained soil to grow strong in the garden."
+  },
+  {
+   "id": "den06",
+   "text": "In the new novel the main character returns decades later to the coastal town of his childhood."
+  },
+  {
+   "id": "den07",
+   "text": "When practicing piano, paying attention to fingering helps you progress faster."
+  },
+  {
+   "id": "den08",
+   "text": "The rock formations in Cappadocia were shaped by thousands of years of erosion of volcanic tuff."
+  },
+  {
+   "id": "den09",
+   "text": "Ocean currents form a vast heat transport system that stabilizes the climate of the planet."
+  },
+  {
+   "id": "den10",
+   "text": "In oil painting, layers are applied one over another as they dry, giving the work depth."
+  },
+  {
+   "id": "den11",
+   "text": "Smartwatches can continuously track step count, sleep patterns and heart rate."
+  }
+ ],
+ "queries": [
+  {
+   "q": "evde internet çok yavaş, ne yapmalıyım",
+   "relevant": [
+    "tr00"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "kira artışı için yasal sınır nedir",
+   "relevant": [
+    "tr01"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "fatura ödemesini geciktirirsem ne olur",
+   "relevant": [
+    "tr02"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "çocuklar için sağlıklı kahvaltı fikirleri",
+   "relevant": [
+    "tr03"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "toplantı notlarını kim paylaşacak",
+   "relevant": [
+    "tr04"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "bütçe raporunda hangi kalemler var",
+   "relevant": [
+    "tr05"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "istanbul'da trafik en çok nerede olur",
+   "relevant": [
+    "tr06"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "pdf dosyasını nasıl küçültürüm",
+   "relevant": [
+    "tr07"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "bilgisayarım neden sürekli donuyor",
+   "relevant": [
+    "tr08"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "yeni çalışan işe başlama süreci",
+   "relevant": [
+    "tr09"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "kitaplarımızı nereye bağışlayabiliriz",
+   "relevant": [
+    "tr10"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "hava durumu yarın nasıl olacak",
+   "relevant": [
+    "tr11"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "sözleşmeyi feshetme koşulları",
+   "relevant": [
+    "tr12"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "öğrenci indirimi nasıl alınır",
+   "relevant": [
+    "tr13"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "telefonun bataryası çabuk bitiyor",
+   "relevant": [
+    "tr14"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "yazılım geliştirme için hangi dil öğrenilmeli",
+   "relevant": [
+    "tr15"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "maaş ne zaman yatırılır",
+   "relevant": [
+    "tr16"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "deprem anında ne yapılmalı",
+   "relevant": [
+    "tr17"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "müşteri şikayetleri nasıl çözülür",
+   "relevant": [
+    "tr18"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "seyahat sigortası neleri kapsar",
+   "relevant": [
+    "tr19"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "çalışma saatleri kaçtan kaça",
+   "relevant": [
+    "tr20"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "ev yapımı ekmek tarifi",
+   "relevant": [
+    "tr21"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "diş ağrısı için ne yapılır",
+   "relevant": [
+    "tr22"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "sınav sonuçları ne zaman açıklanacak",
+   "relevant": [
+    "tr23"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "elektrik tasarrufu için öneriler",
+   "relevant": [
+    "tr24"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "proje teslim tarihi ertelendi mi",
+   "relevant": [
+    "tr25"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "kedim yemek yemiyor",
+   "relevant": [
+    "tr26"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "pasaport yenileme için gerekli belgeler",
+   "relevant": [
+    "tr27"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "araba lastiği ne zaman değiştirilmeli",
+   "relevant": [
+    "tr28"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "toplu taşımada aktarma ücreti",
+   "relevant": [
+    "tr29"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "my internet at home is very slow",
+   "relevant": [
+    "en00"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "legal limit on rent increases",
+   "relevant": [
+    "en01"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "what happens if I pay the invoice late",
+   "relevant": [
+    "en02"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "healthy breakfast ideas for kids",
+   "relevant": [
+    "en03"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "who will share the meeting notes",
+   "relevant": [
+    "en04"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "which items are in the budget report",
+   "relevant": [
+    "en05"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "where is traffic worst in the city",
+   "relevant": [
+    "en06"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "how can I make a pdf file smaller",
+   "relevant": [
+    "en07"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "why does my computer keep freezing",
+   "relevant": [
+    "en08"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "onboarding process for new employees",
+   "relevant": [
+    "en09"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "where can we donate our old books",
+   "relevant": [
+    "en10"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "what will the weather be like tomorrow",
+   "relevant": [
+    "en11"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "conditions for terminating a contract",
+   "relevant": [
+    "en12"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "how to get a student discount",
+   "relevant": [
+    "en13"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "phone battery drains quickly",
+   "relevant": [
+    "en14"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "which programming language should I learn",
+   "relevant": [
+    "en15"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "when is salary paid",
+   "relevant": [
+    "en16"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "what to do during an earthquake",
+   "relevant": [
+    "en17"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "how are customer complaints resolved",
+   "relevant": [
+    "en18"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "what does travel insurance cover",
+   "relevant": [
+    "en19"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "what are the office opening hours",
+   "relevant": [
+    "en20"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "homemade bread recipe",
+   "relevant": [
+    "en21"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "what helps a toothache",
+   "relevant": [
+    "en22"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "when will exam results be announced",
+   "relevant": [
+    "en23"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "tips to save electricity",
+   "relevant": [
+    "en24"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "was the project deadline postponed",
+   "relevant": [
+    "en25"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "my cat will not eat",
+   "relevant": [
+    "en26"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "documents needed to renew a passport",
+   "relevant": [
+    "en27"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "when should car tires be replaced",
+   "relevant": [
+    "en28"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "transfer fee on public transport",
+   "relevant": [
+    "en29"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "fatura gecikme",
+   "relevant": [
+    "tr02"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "kira artış",
+   "relevant": [
+    "tr01"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "kahvaltı çocuk",
+   "relevant": [
+    "tr03"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "deprem",
+   "relevant": [
+    "tr17"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "pasaport",
+   "relevant": [
+    "tr27"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "lastik",
+   "relevant": [
+    "tr28"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "elektrik tasarruf",
+   "relevant": [
+    "tr24"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "diş ağrısı",
+   "relevant": [
+    "tr22"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "maaş",
+   "relevant": [
+    "tr16"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "python",
+   "relevant": [
+    "tr15"
+   ],
+   "lang": "tr"
+  },
+  {
+   "q": "invoice late fee",
+   "relevant": [
+    "en02"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "rent increase",
+   "relevant": [
+    "en01"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "passport",
+   "relevant": [
+    "en27"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "tires",
+   "relevant": [
+    "en28"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "earthquake",
+   "relevant": [
+    "en17"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "salary",
+   "relevant": [
+    "en16"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "toothache",
+   "relevant": [
+    "en22"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "python",
+   "relevant": [
+    "en15"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "budget report",
+   "relevant": [
+    "en05"
+   ],
+   "lang": "en"
+  },
+  {
+   "q": "battery",
+   "relevant": [
+    "en14"
+   ],
+   "lang": "en"
+  }
+ ],
+ "no_answer": [
+  "uzay istasyonunda yaşam nasıl",
+  "kripto para madenciliği vergisi",
+  "bebek maması nasıl hazırlanır",
+  "dinozorlar neden yok oldu",
+  "wedding venue decoration ideas",
+  "how to train for a marathon",
+  "quantum computing basics",
+  "best way to learn guitar chords",
+  "ev kredisi faiz hesaplama",
+  "yüzme havuzu bakımı klor",
+  "tarihi yerler gezi rotası roma",
+  "how do vaccines work",
+  "araba motoru yağ değişimi",
+  "kedi tırmalama eğitimi",
+  "how to brew coffee at home",
+  "güneş paneli kurulum maliyeti",
+  "what is the capital of australia",
+  "ders çalışma teknikleri sınav",
+  "3d printer filament types",
+  "orman yangını önleme"
+ ]
+}

@@ -7,9 +7,12 @@ pub mod embed;
 pub mod extract;
 pub mod i18n;
 pub mod indexer;
+pub mod log;
 pub mod search;
 pub mod selftest;
 pub mod textutil;
+pub mod update;
+pub mod watch;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

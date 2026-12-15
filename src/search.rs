@@ -17,18 +17,57 @@ pub struct Hit {
     pub via: String,
 }
 
+/// Semantic matches below this cosine similarity are not shown.
+///
+/// Calibrated on tests/data/relevance.json with the real e5 model (`eval_relevance` example):
+/// answerable queries keep recall@3 0.99 and MRR 0.938, but a query now returns ~2.4 results
+/// instead of the whole 50-neighbour pool, and half of the queries with no answer show nothing.
+/// E5 similarities live in a narrow band (~0.7 to 0.9), so raw cosines look high.
+pub const DEFAULT_MIN_COSINE: f32 = 0.81;
+
+/// Semantic matches more than this far below the best match are not shown either.
+pub const DEFAULT_MAX_GAP: f32 = 0.04;
+
+#[derive(Debug, Clone, Copy)]
+pub struct SearchOptions {
+    pub min_cosine: f32,
+    pub max_gap: f32,
+}
+
+impl Default for SearchOptions {
+    fn default() -> Self {
+        SearchOptions { min_cosine: DEFAULT_MIN_COSINE, max_gap: DEFAULT_MAX_GAP }
+    }
+}
+
 pub fn search(
     store: &mut Store,
     embedder: Option<&mut dyn Embedder>,
     query: &str,
     limit: usize,
 ) -> Result<Vec<Hit>, crate::embed::BoxError> {
+    search_opts(store, embedder, query, limit, SearchOptions::default())
+}
+
+pub fn search_opts(
+    store: &mut Store,
+    embedder: Option<&mut dyn Embedder>,
+    query: &str,
+    limit: usize,
+    opts: SearchOptions,
+) -> Result<Vec<Hit>, crate::embed::BoxError> {
     const POOL: usize = 50;
     let kw = store.keyword(query, POOL)?;
     let mut sem: Vec<i64> = vec![];
     if let Some(e) = embedder {
         let q = e.embed_query(query)?;
-        sem = store.semantic(&q, POOL)?.into_iter().map(|(id, _)| id).collect();
+        let found = store.semantic(&q, POOL)?;
+        let top = found.first().map(|(_, s)| *s).unwrap_or(0.0);
+        sem = found
+            .into_iter()
+            .filter(|(_, score)| *score >= opts.min_cosine && *score >= top - opts.max_gap)
+            .map(|(id, _)| id)
+            .collect();
     }
     let mut scores: HashMap<i64, f64> = HashMap::new();
     let mut src: HashMap<i64, (bool, bool)> = HashMap::new();
