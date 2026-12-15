@@ -1,10 +1,7 @@
-__pycache__/
-*.egg-info/
-.venv/
-build/
+target/
 dist/
+*.log
+.venv/
 *.db
 models/
-.pytest_cache/
-.ruff_cache/
-*.log
+__pycache__/

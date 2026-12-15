@@ -1,6 +1,6 @@
-; Inno Setup: ISCC /DAppVersion=0.1.7 packaging\installer.iss  →  dist\Seekr-Setup-<version>.exe
+; Inno Setup: ISCC /DAppVersion=0.2.0 packaging\installer.iss  →  dist\Seekr-Setup-<version>.exe
 #ifndef AppVersion
-  #define AppVersion "0.1.7"
+  #define AppVersion "0.2.0"
 #endif
 
 [Setup]
@@ -17,7 +17,7 @@ SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 UninstallDisplayIcon={app}\Seekr.exe
-SetupIconFile=seekr.ico
+SetupIconFile=..\assets\seekr.ico
 LicenseFile=..\LICENSE
 
 [Languages]
@@ -25,7 +25,8 @@ Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
-Source: "..\dist\Seekr\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "..\target\release\Seekr.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\onnxruntime.dll"; DestDir: "{app}"; Flags: ignoreversion
 ; Semantic-search model, downloaded during setup (see [Code]); skipped if the download did not happen
 Source: "{tmp}\model.onnx"; DestDir: "{localappdata}\Seekr\models\e5-small-lite"; Flags: external ignoreversion; Tasks: downloadmodel; Check: ModelDownloaded
 Source: "{tmp}\tokenizer.json"; DestDir: "{localappdata}\Seekr\models\e5-small-lite"; Flags: external ignoreversion; Tasks: downloadmodel; Check: ModelDownloaded
@@ -51,7 +52,7 @@ Type: filesandordirs; Name: "{localappdata}\Seekr\models"
 Filename: "{app}\Seekr.exe"; Description: "{cm:LaunchProgram,Seekr}"; Flags: nowait postinstall skipifsilent
 
 [Code]
-// Keep these in sync with src/seekr/embed/e5.py (a unit test checks it).
+// Keep these in sync with src/embed.rs (a test checks it).
 const
   ModelBaseUrl = 'https://github.com/Cukkoo12/seekr/releases/download/model-e5-small-lite-1';
   ModelSha256 = 'b4250c8ef123a2ac0dd95c643eca5b98181ea2bf992d8c3e7bb7c787be4a67ab';

@@ -10,30 +10,41 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5  # only used to fetch onnxruntime.dll from the PyPI wheel
         with: { python-version: "3.12" }
-      - run: pip install -e ".[gui,dev]" pyinstaller
-      - run: pytest -q
-      - run: pyinstaller packaging/seekr.spec --noconfirm --distpath dist --workpath build
+      - run: cargo test --release
+      - run: cargo build --release
+      - name: Fetch onnxruntime.dll
+        shell: pwsh
+        run: |
+          python -m pip download onnxruntime==1.32.0 --no-deps -d ort-wheel
+          $whl = (Get-ChildItem ort-wheel\*.whl).FullName
+          Copy-Item $whl "$whl.zip"
+          Expand-Archive "$whl.zip" -DestinationPath ort-wheel\x -Force
+          Copy-Item ort-wheel\x\onnxruntime\capi\onnxruntime.dll target\release\onnxruntime.dll
       - name: Build installer with Inno Setup
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
           $v = "${{ github.ref_name }}".TrimStart("v")
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" packaging\installer.iss
-      - name: Smoke-test the installer (silent install, then the app's self-test)
+      - name: Smoke-test the installer (silent install, self-test, command line)
         shell: pwsh
         run: |
           $setup = (Get-ChildItem dist\Seekr-Setup-*.exe).FullName
           $dir = Join-Path $env:RUNNER_TEMP "SeekrInstalled"
           Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir","/TASKS=" -Wait
+          $env:SEEKR_HOME = Join-Path $env:RUNNER_TEMP "seekr-home"
           $report = Join-Path $env:RUNNER_TEMP "selftest.txt"
           $env:SEEKR_SELFTEST = $report
-          $env:QT_QPA_PLATFORM = "offscreen"
-          $env:SEEKR_HOME = Join-Path $env:RUNNER_TEMP "seekr-home"
           Start-Process (Join-Path $dir "Seekr.exe") -Wait
+          Remove-Item Env:SEEKR_SELFTEST
           Get-Content $report
           if (Select-String -Path $report -Pattern "^FAIL" -Quiet) { exit 1 }
+          $out = Join-Path $env:RUNNER_TEMP "stats.txt"
+          Start-Process (Join-Path $dir "Seekr.exe") -ArgumentList "--lang","en","stats" -Wait -RedirectStandardOutput $out
+          Get-Content $out
+          if (-not (Select-String -Path $out -Pattern "^Files:" -Quiet)) { exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: installer

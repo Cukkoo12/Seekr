@@ -2,9 +2,9 @@
 
 # Seekr
 
-**A local, offline desktop app that searches inside your files** (Windows first). It combines keyword search
+**A local, offline desktop app that searches inside your files** (Windows). It combines keyword search
 (SQLite FTS5) with semantic search (a small multilingual embedding model) and reads PDF, Word, text files and
-images (OCR). Built to work well on Turkish documents.
+images (OCR). Built to work well on Turkish documents. One small native program written in Rust.
 
 **[English](#english) · [Türkçe](#türkçe)**
 
@@ -20,79 +20,67 @@ images (OCR). Built to work well on Turkish documents.
 - **Turkish-aware:** correct `I/ı` and `İ/i` handling and `ç ğ ö ş ü` folding, so `calisma`, `ÇALIŞMA` and `çalışma`
   return the same results. Prefix matching finds `rapor` → `raporu`, `raporlarımız`.
 - **Many formats:** `.txt .md .csv .html .json` (UTF-8 / Windows-1254 / UTF-16 auto-detected), `.docx` (tables included),
-  `.pdf` (with page numbers), images and scanned PDF pages via OCR (the built-in Windows OCR engine, which reads Turkish letters well; `pip install seekr[rapidocr]` adds a RapidOCR fallback for other systems).
-- **Local and light:** CPU only, no GPU; everything lives in a single SQLite file. Your data never leaves your machine
-  (the only network use is the one-time model download).
-- **Incremental indexing:** only changed files are reprocessed, deleted files are dropped, and a corrupt file never aborts a scan.
-- **GUI + CLI:** a PySide6 desktop app and a `seekr` command.
+  `.pdf` (with page numbers), images and scanned PDF pages via OCR (the built-in Windows OCR engine, which reads Turkish
+  letters well; it needs an OCR language installed, Turkish Windows has it).
+- **Local and light:** CPU only, no GPU; everything lives in a single SQLite file. Your data never leaves your machine.
+  The installer is small; the optional ~60 MB model is downloaded once (also possible from the installer).
+- **English / Türkçe:** the interface and command line follow your Windows language; switch from the **Language** menu.
 
 ### Install
 
-**Windows:** download `Seekr-Setup-<version>.exe` from the [Releases](../../releases) page and run it.
-The semantic model (~60 MB) is downloaded once on first indexing (or with the **Download model** button); without it the app falls back to keyword search only.
+Download `Seekr-Setup-<version>.exe` from the [Releases](../../releases) page and run it (no admin rights needed).
+On first start Seekr suggests your Documents, Desktop and Downloads folders; pick what to search and press **Start**.
+Use **Download model** (or tick the box in the installer) once to enable semantic search; without the model Seekr
+falls back to keyword search only.
 
-**From source (Windows / Linux / macOS):**
+### Command line
 
-```bash
-git clone <this-repo> && cd seekr
-pip install -e ".[gui,dev]"
-seekr model                       # download the semantic model (optional)
-seekr index ~/Documents           # index a folder
-seekr search "project budget report"
-python -m seekr.ui.app            # launch the GUI
+The same executable is the command line tool (`Seekr.exe` in the install folder):
+
+```powershell
+Seekr.exe model                      # download the semantic model (optional)
+Seekr.exe index C:\Users\me\Documents
+Seekr.exe search "project budget"
+Seekr.exe stats
+Seekr.exe --lang en search "report"  # --lang tr | en, or the SEEKR_LANG environment variable
 ```
+
+Started from a terminal it prints to that terminal (use `Start-Process -Wait` if a script needs to wait for it).
 
 ### Architecture
 
 ```
- files ─► extract/ ─► textutil.chunk_text ─┬─► SQLite FTS5  (Turkish-folded text, BM25)
- (pdf, docx, (incl. OCR)   (~180 words,    └─► vectors      (e5-small, 384-dim, float32)
-  txt, images)              30 overlap)                              │
-                                                                     ▼
-       query ─► fold + fts_query ──► keyword ranking ───────┐
-             └► "query: " + e5   ──► cosine ranking ────────┴─► RRF ─► results
+ files ──► extract ──► chunk ──► SQLite (FTS5 + vectors) ──► hybrid search ──► egui window / CLI
+ (pdf, docx,  (Windows OCR)  (~180 words,    └─► e5-small embeddings (ONNX Runtime, 384-dim)
+  txt, images)               30 overlap)
 ```
 
 | Module | Role |
 |---|---|
-| `textutil.py` | Turkish lowercasing/folding, safe FTS queries, chunking |
-| `extract/` | Per-format text extraction; OCR for empty PDF pages |
-| `index/db.py` | SQLite schema, FTS5, vector store |
-| `index/indexer.py` | Folder walk, incremental updates by mtime/size |
-| `embed/e5.py` | multilingual-e5-small, vocabulary pruned to Turkish/English (ONNX Runtime, CPU; MIT, derived from `intfloat/multilingual-e5-small`; rebuilt with `tools/prune_e5_vocab.py`) with `query:`/`passage:` prefixes |
-| `search/hybrid.py` | RRF fusion, excerpts and highlighting |
-| `ui/app.py`, `cli.py` | GUI and command line |
-
-**Design decisions**
-- Vector search is brute-force `numpy`: at personal scale (hundreds of thousands of chunks) it takes milliseconds and adds no dependency.
-- Instead of a Turkish stemmer, Seekr uses *folding + prefix search + semantic search*; the last two cover Turkish suffixes.
-- The model is downloaded on first use, which keeps the installer small.
+| `src/textutil.rs` | Turkish folding, FTS query building, chunking, snippets and highlights |
+| `src/db.rs` | SQLite schema (files, chunks, FTS5, vectors), BM25 and cosine search |
+| `src/embed.rs` | multilingual-e5-small with a Turkish/English vocabulary (ONNX Runtime; MIT, derived from `intfloat/multilingual-e5-small`), checksum-verified download |
+| `src/extract/` | Text extraction per format; Windows OCR for images and scanned PDF pages |
+| `src/indexer.rs`, `src/search.rs` | Incremental indexing and Reciprocal Rank Fusion |
+| `src/bin/gui.rs`, `src/cli.rs` | Desktop window (egui) and command line |
 
 ### Development
 
-```bash
-pip install -e ".[gui,dev]"
-pytest -q && ruff check src tests
-pyinstaller packaging/seekr.spec                    # dist/Seekr/
-iscc /DAppVersion=0.1.0 packaging/installer.iss     # Windows installer
+```powershell
+cargo test                  # needs the Rust toolchain (MSVC) on Windows
+cargo build --release       # target\release\Seekr.exe
 ```
 
-Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`, which tests, builds and publishes the Windows installer as a release.
+`onnxruntime.dll` must sit next to `Seekr.exe` (CI takes it from the `onnxruntime` PyPI wheel; the installer ships it).
+Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`, which tests, builds, installs and self-checks the Windows
+installer and publishes it as a release. `tools/` holds the Python helper scripts for the model and the logo.
 
 ### Status and known limitations
 
-- Most tests run against a fake embedder; the real model was verified end-to-end from the command line (download, index, semantic search). **Running the installer on a clean Windows machine** has not been done yet (the installer is produced by CI; the frozen app passes a built-in self-test: `SEEKR_SELFTEST=report.txt Seekr.exe`).
-- OCR uses the Windows built-in engine, so it needs the OCR language pack of the document's language (Turkish Windows already has it). Without any OCR language, images are skipped.
-- Folder watching (watchdog) is not wired into the GUI yet; re-indexing is manual.
-- The UI and CLI are bilingual (English / Türkçe). The language is auto-detected from your system; override it with the **Language** menu, `seekr --lang tr|en ...` or the `SEEKR_LANG` environment variable.
-
-### Roadmap
-
-- [ ] Live folder watching
-- [ ] `.pptx`, `.xlsx`, `.epub` support
-- [ ] sqlite-vec for approximate search on large archives
-- [ ] Evaluation set (MRR / nDCG) and model comparison
-- [x] English / Turkish UI and CLI messages
+- Scanned PDFs: JPEG and raw RGB/gray page images are OCR'd; fax-style (CCITT/JBIG2) and JPEG 2000 images are skipped.
+- OCR needs the Windows OCR language pack of the document's language. Without any OCR language, images are skipped.
+- Folder watching is not wired into the GUI yet; re-indexing is manual.
+- CI checks the installer up to the silent install and self-test; the installer's download page needs a manual check.
 
 ### License
 
@@ -104,9 +92,9 @@ MIT — see [LICENSE](LICENSE).
 
 ![Seekr ekran görüntüsü (Türkçe arayüz)](docs/screenshot-tr.png)
 
-**Dosyalarınızın içinde arayan, tamamen yerel ve çevrimdışı çalışan masaüstü arama aracı** (Windows öncelikli).
+**Dosyalarınızın içinde arayan, tamamen yerel ve çevrimdışı çalışan masaüstü arama aracı** (Windows).
 Kelime araması (SQLite FTS5) ile anlam araması (çok dilli embedding) birleşir; PDF, Word, metin dosyaları ve
-resimlerin (OCR) içini okur. Türkçe belgeler için tasarlandı.
+resimlerin (OCR) içini okur. Türkçe belgeler için tasarlandı. Rust ile yazılmış tek, küçük bir yerel program.
 
 ### Özellikler
 
@@ -114,40 +102,39 @@ resimlerin (OCR) içini okur. Türkçe belgeler için tasarlandı.
 - **Türkçe'ye duyarlı:** `I/ı` – `İ/i` kuralları, `ç ğ ö ş ü` katlama. `calisma`, `ÇALIŞMA` ve `çalışma` aynı sonucu bulur;
   ön ek eşleşmesiyle `rapor` → `raporu`, `raporlarımız`.
 - **Çok biçimli:** `.txt .md .csv .html .json` (UTF-8 / Windows-1254 / UTF-16 otomatik), `.docx` (tablolar dahil),
-  `.pdf` (sayfa numarasıyla), resimler ve taranmış PDF sayfaları için OCR (Windows'un yerleşik OCR motoru, Türkçe harfleri iyi okur; Windows dışı sistemler için `pip install seekr[rapidocr]` ile RapidOCR yedeği eklenir).
-- **Yerel ve hafif:** GPU gerekmez; her şey tek bir SQLite dosyasında. Veriniz makinenizden çıkmaz
-  (model indirme dışında ağ kullanılmaz).
-- **Artımlı indeksleme:** yalnızca değişen dosyalar yeniden işlenir, silinenler indeksten düşer; bozuk dosya taramayı durdurmaz.
-- **Arayüz + CLI:** PySide6 arayüzü ve `seekr` komutu.
+  `.pdf` (sayfa numarasıyla), resimler ve taranmış PDF sayfaları için OCR (Windows'un yerleşik OCR motoru, Türkçe
+  harfleri iyi okur; bir OCR dil paketi gerekir, Türkçe Windows'ta vardır).
+- **Yerel ve hafif:** yalnızca CPU; her şey tek bir SQLite dosyasında. Verileriniz bilgisayarınızdan çıkmaz.
+  Kurulum dosyası küçüktür; isteğe bağlı ~60 MB'lık model bir kez indirilir (kurulumdan da indirilebilir).
+- **English / Türkçe:** arayüz ve komut satırı Windows diline uyar; **Dil** menüsünden değiştirilir.
 
 ### Kurulum
 
-**Windows:** [Releases](../../releases) sayfasından `Seekr-Setup-<sürüm>.exe` dosyasını indirip çalıştırın.
-İlk indekslemede (ya da **Modeli indir** düğmesiyle) anlamsal model (~60 MB) bir kez indirilir; indirilmezse uygulama yalnızca kelime araması yapar.
+[Releases](../../releases) sayfasından `Seekr-Setup-<sürüm>.exe` dosyasını indirip çalıştırın (yönetici izni gerekmez).
+İlk açılışta Seekr Belgeler, Masaüstü ve İndirilenler klasörlerini önerir; aranacakları seçip **Başla**'ya basın.
+Anlamsal aramayı açmak için bir kez **Modeli indir**'e basın (ya da kurulumda kutuyu işaretleyin); model yoksa
+yalnızca kelime araması yapılır.
 
-**Kaynaktan (Windows / Linux / macOS):**
+### Komut satırı
 
-```bash
-git clone <bu-repo> && cd seekr
-pip install -e ".[gui,dev]"
-seekr model                       # anlamsal modeli indir (isteğe bağlı)
-seekr index ~/Belgeler            # klasörü indeksle
-seekr search "proje bütçesi"       # ara
-python -m seekr.ui.app            # arayüzü aç
+Aynı program komut satırı aracıdır (kurulum klasöründeki `Seekr.exe`):
+
+```powershell
+Seekr.exe model                      # anlamsal modeli indir (isteğe bağlı)
+Seekr.exe index C:\Users\ben\Belgeler
+Seekr.exe search "proje bütçesi"
+Seekr.exe stats
+Seekr.exe --lang tr search "rapor"   # --lang tr | en veya SEEKR_LANG ortam değişkeni
 ```
 
-### Mimari ve geliştirme
+### Geliştirme
 
-Mimari şeması, modül tablosu ve geliştirme komutları yukarıdaki İngilizce bölümde. Kısaca: belgeler metne çevrilip
-~180 kelimelik parçalara bölünür; her parça hem FTS5'e (Türkçe katlanmış metin) hem de e5-small vektörü olarak saklanır.
-Sorgu iki yoldan sıralanır ve RRF ile birleştirilir. Kök bulucu yerine *katlama + ön ek araması + anlamsal arama* kullanılır.
+```powershell
+cargo test
+cargo build --release       # target\release\Seekr.exe (yanında onnxruntime.dll gerekir)
+```
 
-### Durum ve bilinen sınırlar
-
-- Testlerin çoğu sahte bir gömücüyle çalışır; gerçek model komut satırından uçtan uca doğrulandı (indirme, indeksleme, anlamsal arama). **Kurulum dosyasının temiz bir Windows makinesinde denenmesi** henüz yapılmadı (kurulum dosyasını CI üretir; paketlenmiş uygulama yerleşik bir kendini-sınama modundan geçiyor: `SEEKR_SELFTEST=rapor.txt Seekr.exe`).
-- OCR, Windows'un yerleşik motorunu kullanır; belgenin dilinin OCR dil paketi gerekir (Türkçe Windows'ta zaten vardır). Hiç OCR dili yoksa resimler atlanır.
-- Klasör izleme henüz arayüze bağlı değil; yeniden indeksleme elle tetiklenir.
-- Arayüz ve komut satırı çift dillidir (English / Türkçe). Dil sistemden otomatik algılanır; **Dil** menüsü, `seekr --lang tr|en ...` veya `SEEKR_LANG` ortam değişkeniyle değiştirilebilir.
+Mimari, modüller ve bilinen sınırlar için yukarıdaki İngilizce bölüme bakın.
 
 ### Lisans
 

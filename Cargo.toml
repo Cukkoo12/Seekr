@@ -1,0 +1,46 @@
+[package]
+name = "seekr"
+version = "0.2.0"
+edition = "2024"
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+dirs = "7.0.0"
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts"] }
+encoding_rs = "0.8.44"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+lopdf = "0.48.0"
+open = "5.4.5"
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic"] }
+pdf-extract = "0.12.1"
+quick-xml = "0.42.0"
+rfd = "0.18.0"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tokenizers = { version = "0.23.2", default-features = false, features = ["unstable_wasm"] }
+unicode-normalization = "0.1.26"
+ureq = { version = "3.6.0", default-features = false, features = ["native-tls"] }
+walkdir = "3.1.1"
+zip = "9.9.0"
+
+[target."cfg(windows)".dependencies]
+windows = { version = "0.101.0", features = ["Win32_System_Console", "Win32_Globalization", "Win32_System_Com", "Win32_Foundation", "Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Foundation", "Foundation_Collections", "Globalization"] }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[[bin]]
+name = "seekr-cli"
+path = "src/bin/seekr.rs"
+
+[[bin]]
+name = "Seekr"
+path = "src/bin/gui.rs"
+
+[build-dependencies]
+winresource = "0.1.34"

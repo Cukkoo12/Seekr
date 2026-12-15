@@ -1,4 +1,4 @@
-"""Generate the Seekr logo: docs/logo.png, src/seekr/ui/assets/icon.png and packaging/seekr.ico."""
+"""Generate the Seekr logo: docs/logo.png, assets/icon.png and assets/seekr.ico (needs Pillow)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -62,7 +62,7 @@ def make() -> Image.Image:
 if __name__ == "__main__":
     logo = make()
     logo.save(ROOT / "docs" / "logo.png")
-    logo.resize((256, 256), Image.LANCZOS).save(ROOT / "src" / "seekr" / "ui" / "assets" / "icon.png")
+    logo.resize((256, 256), Image.LANCZOS).save(ROOT / "assets" / "icon.png")
     sizes = [(s, s) for s in (16, 24, 32, 48, 64, 128, 256)]
-    logo.save(ROOT / "packaging" / "seekr.ico", sizes=sizes)
+    logo.save(ROOT / "assets" / "seekr.ico", sizes=sizes)
     print("logo written")

@@ -1,0 +1,233 @@
+//! Embedding: multilingual-e5-small (vocabulary pruned for Turkish/English) on ONNX Runtime,
+//! plus the checksum-verified model download. Model files are shared with the Python version.
+
+use sha2::{Digest, Sha256};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use tokenizers::{PaddingParams, PaddingStrategy, Tokenizer, TruncationParams};
+
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+pub const MODEL_ID: &str = "e5-small-lite-1";
+pub const BASE_URL: &str = "https://github.com/Cukkoo12/seekr/releases/download/model-e5-small-lite-1";
+/// (file name, SHA-256)
+pub const FILES: [(&str, &str); 2] = [
+    ("model.onnx", "b4250c8ef123a2ac0dd95c643eca5b98181ea2bf992d8c3e7bb7c787be4a67ab"),
+    ("tokenizer.json", "d828d239de2365de03a558bef98a936d64b4d3bec85b7e11fb50a9b511256f16"),
+];
+const MAX_LEN: usize = 512;
+pub const DIM: usize = 384;
+
+pub trait Embedder {
+    fn model_id(&self) -> &str;
+    fn embed_passages(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, BoxError>;
+    fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, BoxError>;
+}
+
+pub fn model_ready(dir: &Path) -> bool {
+    FILES.iter().all(|(name, _)| dir.join(name).exists())
+}
+
+/// Download the model files into `dir` (verifying SHA-256). `progress(name, done, total)` in bytes.
+pub fn download_model(dir: &Path, progress: &mut dyn FnMut(&str, u64, u64)) -> Result<(), BoxError> {
+    std::fs::create_dir_all(dir)?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build())
+        .timeout_global(Some(std::time::Duration::from_secs(900)))
+        .build()
+        .into();
+    for (name, sha256) in FILES {
+        let dest = dir.join(name);
+        if dest.exists() {
+            continue;
+        }
+        let tmp = dir.join(format!("{name}.part"));
+        let resp = agent.get(&format!("{BASE_URL}/{name}")).call()?;
+        let total = resp
+            .headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        let mut reader = resp.into_body().into_reader();
+        let mut file = std::fs::File::create(&tmp)?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; 1 << 20];
+        let mut done = 0u64;
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n])?;
+            hasher.update(&buf[..n]);
+            done += n as u64;
+            progress(name, done, total);
+        }
+        drop(file);
+        let digest: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        if digest != sha256 {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("Checksum mismatch for {name}; the download was discarded.").into());
+        }
+        std::fs::rename(&tmp, &dest)?;
+    }
+    Ok(())
+}
+
+fn ort_dll_path() -> PathBuf {
+    if let Some(p) = std::env::var_os("ORT_DYLIB_PATH") {
+        return PathBuf::from(p);
+    }
+    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
+    exe_dir.join(if cfg!(windows) { "onnxruntime.dll" } else { "libonnxruntime.so" })
+}
+
+fn ort_err<E: std::fmt::Display>(e: E) -> BoxError {
+    e.to_string().into()
+}
+
+/// The process-wide ONNX Runtime environment, loaded from onnxruntime.dll next to the executable.
+fn ort_env() -> Result<&'static ort::environment::Environment, BoxError> {
+    static ENV: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
+    ENV.get_or_init(|| {
+        ort::init_from(ort_dll_path()).map_err(|e| e.to_string())?.build().map_err(|e| e.to_string())
+    })
+    .as_ref()
+    .map_err(|e| e.clone().into())
+}
+
+/// Load onnxruntime.dll and return its version string (used by the installer self-test).
+pub fn check_runtime() -> Result<String, BoxError> {
+    ort_env()?;
+    Ok(ort::info().to_string())
+}
+
+pub struct E5Embedder {
+    session: ort::session::Session,
+    tok: Tokenizer,
+    wants_type_ids: bool,
+}
+
+impl E5Embedder {
+    pub fn new(dir: &Path, threads: Option<usize>) -> Result<E5Embedder, BoxError> {
+        if !model_ready(dir) {
+            return Err(format!("Model not found in {}. Download it with `seekr model`.", dir.display()).into());
+        }
+        let env = ort_env()?;
+        let n = threads.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).min(8));
+        let session = ort::session::Session::builder(env)
+            .map_err(ort_err)?
+            .with_intra_threads(n)
+            .map_err(ort_err)?
+            .commit_from_file(dir.join("model.onnx"))
+            .map_err(ort_err)?;
+        let wants_type_ids = session.inputs().iter().any(|i| i.name() == "token_type_ids");
+        let mut tok = Tokenizer::from_file(dir.join("tokenizer.json"))?;
+        tok.with_truncation(Some(TruncationParams { max_length: MAX_LEN, ..Default::default() }))?;
+        tok.with_padding(Some(PaddingParams {
+            strategy: PaddingStrategy::BatchLongest,
+            pad_id: 1,
+            pad_token: "<pad>".into(),
+            ..Default::default()
+        }));
+        Ok(E5Embedder { session, tok, wants_type_ids })
+    }
+
+    fn embed(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, BoxError> {
+        const BATCH: usize = 8; // small batches beat big ones on CPU (less padding)
+        let mut order: Vec<usize> = (0..texts.len()).collect();
+        order.sort_by_key(|&i| texts[i].len()); // similar lengths together
+        let mut out: Vec<Vec<f32>> = vec![vec![]; texts.len()];
+        for group in order.chunks(BATCH) {
+            let enc = self.tok.encode_batch(group.iter().map(|&i| texts[i].as_str()).collect::<Vec<_>>(), true)?;
+            let t = enc[0].get_ids().len();
+            let b = enc.len();
+            let mut ids = Vec::with_capacity(b * t);
+            let mut mask = Vec::with_capacity(b * t);
+            for e in &enc {
+                ids.extend(e.get_ids().iter().map(|&x| x as i64));
+                mask.extend(e.get_attention_mask().iter().map(|&x| x as i64));
+            }
+            let mut inputs = ort::inputs![
+                "input_ids" => ort::value::Tensor::from_array(([b, t], ids)).map_err(ort_err)?,
+                "attention_mask" => ort::value::Tensor::from_array(([b, t], mask.clone())).map_err(ort_err)?,
+            ];
+            if self.wants_type_ids {
+                inputs.push((
+                    "token_type_ids".into(),
+                    ort::value::Tensor::from_array(([b, t], vec![0i64; b * t])).map_err(ort_err)?.into(),
+                ));
+            }
+            let outputs = self.session.run(inputs).map_err(ort_err)?;
+            let (_, hidden) = outputs[0].try_extract_tensor::<f32>().map_err(ort_err)?; // (b, t, DIM)
+            for (row, &orig) in group.iter().enumerate() {
+                let mut pooled = vec![0f32; DIM];
+                let mut count = 0f32;
+                for pos in 0..t {
+                    if mask[row * t + pos] == 0 {
+                        continue;
+                    }
+                    count += 1.0;
+                    let base = (row * t + pos) * DIM;
+                    for (k, p) in pooled.iter_mut().enumerate() {
+                        *p += hidden[base + k];
+                    }
+                }
+                let denom = count.max(1e-9);
+                pooled.iter_mut().for_each(|p| *p /= denom);
+                let norm = pooled.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
+                pooled.iter_mut().for_each(|p| *p /= norm);
+                out[orig] = pooled;
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl Embedder for E5Embedder {
+    fn model_id(&self) -> &str {
+        MODEL_ID
+    }
+    fn embed_passages(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, BoxError> {
+        let prefixed: Vec<String> = texts.iter().map(|t| format!("passage: {t}")).collect();
+        self.embed(&prefixed)
+    }
+    fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, BoxError> {
+        Ok(self.embed(&[format!("query: {text}")])?.remove(0))
+    }
+}
+
+/// Deterministic, model-free embedder (hashed bag of words) for tests.
+pub struct HashEmbedder {
+    pub dim: usize,
+}
+
+impl HashEmbedder {
+    fn vec(&self, text: &str) -> Vec<f32> {
+        let mut v = vec![0f32; self.dim];
+        for t in crate::textutil::tokens(text) {
+            let h = Sha256::digest(t.as_bytes());
+            let n = u64::from_le_bytes(h[..8].try_into().unwrap());
+            v[(n % self.dim as u64) as usize] += if (n >> 63) & 1 == 1 { 1.0 } else { -1.0 };
+        }
+        let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if norm > 0.0 {
+            v.iter_mut().for_each(|x| *x /= norm);
+        }
+        v
+    }
+}
+
+impl Embedder for HashEmbedder {
+    fn model_id(&self) -> &str {
+        "hash-test"
+    }
+    fn embed_passages(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, BoxError> {
+        Ok(texts.iter().map(|t| self.vec(t)).collect())
+    }
+    fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, BoxError> {
+        Ok(self.vec(text))
+    }
+}
