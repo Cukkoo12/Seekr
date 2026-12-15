@@ -43,3 +43,16 @@ def test_reindex_replaces():
     s.add_file("a.txt", 2.0, 1, "txt", [("", t)], e.embed_passages([t]))
     assert search(s, None, "zebra")[0].path == "a.txt"
     assert not search(s, None, "sunum")
+
+
+def test_warm_preloads_matrix_and_is_invalidated(tmp_path):
+    e = HashEmbedder()
+    s = Store(tmp_path / "w.db")
+    t = "alpha beta gamma"
+    s.add_file("a.txt", 1.0, 1, "txt", [("", t)], e.embed_passages([t]))
+    s.warm()                                   # own connection, no UI/thread assumptions
+    assert s._matrix is not None and len(s._matrix[0]) == 1
+    t2 = "delta epsilon"
+    s.add_file("b.txt", 1.0, 1, "txt", [("", t2)], e.embed_passages([t2]))
+    assert s._matrix is None                   # new data invalidates the cache
+    assert {h.path for h in search(s, e, "alpha delta")} == {"a.txt", "b.txt"}

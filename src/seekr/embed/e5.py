@@ -56,7 +56,9 @@ class E5Embedder:
         if not model_ready(d):
             raise FileNotFoundError(f"Model not found in {d}. Download it with `seekr model`.")
         so = ort.SessionOptions()
-        so.intra_op_num_threads = threads or max(1, (os.cpu_count() or 2) - 1)
+        # Measured on a 12-core CPU: 8 threads + small batches (26 ms/chunk) beat
+        # "all cores" + large batches (40-99 ms/chunk), which thrash and pad more.
+        so.intra_op_num_threads = threads or min(8, max(1, os.cpu_count() or 2))
         self.session = ort.InferenceSession(str(d / "model.onnx"), so,
                                             providers=["CPUExecutionProvider"])
         self.input_names = {i.name for i in self.session.get_inputs()}
@@ -64,7 +66,7 @@ class E5Embedder:
         self.tok.enable_truncation(MAX_LEN)
         self.tok.enable_padding()
 
-    def _embed(self, texts: list[str], batch: int = 32) -> np.ndarray:
+    def _embed(self, texts: list[str], batch: int = 8) -> np.ndarray:
         if not texts:
             return np.zeros((0, self.dim), np.float32)
         # Sort by length so each batch pads to a similar size (less wasted computation),

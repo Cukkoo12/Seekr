@@ -131,7 +131,7 @@ git clone <bu-repo> && cd seekr
 pip install -e ".[gui,dev]"
 seekr model                       # anlamsal modeli indir (isteğe bağlı)
 seekr index ~/Belgeler            # klasörü indeksle
-seekr search "proje bütçesi"     # ara
+seekr search "proje bütçesi"       # ara
 python -m seekr.ui.app            # arayüzü aç
 ```
 

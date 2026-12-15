@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from ..embed.base import Embedder
 from ..index.db import Store
-from ..textutil import fold, tokens
+from ..textutil import fold, tokens, words_with_tokens
 
 RRF_K = 60
 
@@ -23,8 +23,8 @@ class Hit:
 def snippet(text: str, query: str, width: int = 220) -> str:
     """Return a short excerpt around the first query-word match."""
     qt = set(tokens(query))
-    words = text.split()
-    pos = next((i for i, w in enumerate(words) if qt & set(tokens(w))), 0)
+    words, word_tokens = words_with_tokens(text)
+    pos = next((i for i, wt in enumerate(word_tokens) if qt.intersection(wt)), 0)
     start = max(0, pos - 12)
     out = " ".join(words[start:start + 40])
     return (out[:width] + "…") if len(out) > width else out

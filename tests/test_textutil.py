@@ -26,3 +26,11 @@ def test_chunk_overlap_and_indices():
 
 def test_chunk_empty():
     assert chunk_text("   \n ") == []
+
+
+def test_words_with_tokens_matches_per_word_tokens():
+    from seekr.textutil import tokens, words_with_tokens
+    text = "ÇALIŞMA İstanbul'da  kitaplarımız café Ünite"
+    words, wt = words_with_tokens(text)
+    assert words == text.split()
+    assert wt == [tokens(w) for w in words]

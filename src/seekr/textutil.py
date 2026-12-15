@@ -22,12 +22,26 @@ def fold(text: str) -> str:
     Turkish keyboard still find their documents.
     """
     text = tr_lower(text).translate(_FOLD)
+    if text.isascii():  # typical for Turkish: nothing left to decompose or strip
+        return text
     text = unicodedata.normalize("NFKD", text)
     return "".join(c for c in text if not unicodedata.combining(c))
 
 
 def tokens(text: str) -> list[str]:
     return _WORD.findall(fold(text))
+
+
+def words_with_tokens(text: str) -> tuple[list[str], list[list[str]]]:
+    """Whitespace-split `text` and return each word's folded tokens.
+
+    Folds the whole text once instead of once per word, which is much faster for snippets.
+    """
+    words = text.split()
+    folded = fold(text).split()
+    if len(folded) != len(words):  # a rare normalization changed the word count: go word by word
+        return words, [_WORD.findall(fold(w)) for w in words]
+    return words, [_WORD.findall(f) for f in folded]
 
 
 def fts_query(query: str, prefix: bool = True) -> str:

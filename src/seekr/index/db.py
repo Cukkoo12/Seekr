@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,12 +46,20 @@ class ChunkRow:
 
 class Store:
     def __init__(self, path: str | Path = ":memory:"):
-        self.con = sqlite3.connect(str(path))
+        self._path = str(path)
+        self.con = sqlite3.connect(self._path)
         self.con.row_factory = sqlite3.Row
         self.con.execute("PRAGMA foreign_keys=ON")
         self.con.executescript(SCHEMA)
         self.con.execute("PRAGMA synchronous=NORMAL")  # safe with WAL, far fewer fsyncs
         self._matrix: tuple[np.ndarray, np.ndarray] | None = None
+        self._gen = 0  # bumped whenever the vectors change, so a stale warm-up is discarded
+        self._lock = threading.Lock()
+
+    def _invalidate(self) -> None:
+        with self._lock:
+            self._matrix = None
+            self._gen += 1
 
     def close(self) -> None:
         self.con.close()
@@ -75,7 +84,7 @@ class Store:
         self.con.execute("DELETE FROM chunks_fts WHERE rowid IN "
                          "(SELECT id FROM chunks WHERE file_id=?)", (r["id"],))
         self.con.execute("DELETE FROM files WHERE id=?", (r["id"],))  # chunks+vectors: CASCADE
-        self._matrix = None
+        self._invalidate()
 
     def remove_file(self, path: str) -> None:
         self._delete_file(path)
@@ -104,7 +113,7 @@ class Store:
         except Exception:
             self.con.rollback()
             raise
-        self._matrix = None
+        self._invalidate()
 
     def stats(self) -> dict[str, int]:
         q = lambda s: self.con.execute(s).fetchone()[0]
@@ -122,16 +131,41 @@ class Store:
             (q, limit)).fetchall()
         return [r[0] for r in rows]
 
+    @staticmethod
+    def _read_matrix(con: sqlite3.Connection) -> tuple[np.ndarray, np.ndarray]:
+        rows = con.execute("SELECT chunk_id, vec FROM vectors ORDER BY chunk_id").fetchall()
+        if not rows:
+            return np.zeros(0, dtype=np.int64), np.zeros((0, 0), dtype=np.float32)
+        ids = np.fromiter((r[0] for r in rows), dtype=np.int64, count=len(rows))
+        mat = np.frombuffer(b"".join(r[1] for r in rows), dtype=np.float32)
+        return ids, mat.reshape(len(rows), -1)
+
     def _load_matrix(self) -> tuple[np.ndarray, np.ndarray]:
         if self._matrix is None:
-            rows = self.con.execute("SELECT chunk_id, vec FROM vectors ORDER BY chunk_id").fetchall()
-            if not rows:
-                self._matrix = (np.zeros(0, dtype=np.int64), np.zeros((0, 0), dtype=np.float32))
-            else:
-                ids = np.fromiter((r[0] for r in rows), dtype=np.int64, count=len(rows))
-                mat = np.frombuffer(b"".join(r[1] for r in rows), dtype=np.float32)
-                self._matrix = (ids, mat.reshape(len(rows), -1))
+            with self._lock:
+                gen = self._gen
+            matrix = self._read_matrix(self.con)
+            with self._lock:
+                if gen == self._gen:
+                    self._matrix = matrix
+            return matrix
         return self._matrix
+
+    def warm(self) -> None:
+        """Pre-load the vector matrix. Safe to call from a background thread (own connection),
+        so the first search does not pay the load cost on the UI thread."""
+        if self._matrix is not None or self._path == ":memory:":
+            return
+        with self._lock:
+            gen = self._gen
+        con = sqlite3.connect(self._path)
+        try:
+            matrix = self._read_matrix(con)
+        finally:
+            con.close()
+        with self._lock:
+            if gen == self._gen and self._matrix is None:
+                self._matrix = matrix
 
     def semantic(self, qvec: np.ndarray, limit: int = 50) -> list[tuple[int, float]]:
         """(chunk id, score) by cosine similarity. Vectors are assumed L2-normalized."""

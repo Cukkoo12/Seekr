@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import os
 import sys
+import threading
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, QUrl, Signal
@@ -30,6 +31,11 @@ from ..i18n import LANG_NAMES, LANGS, format_location, format_via, get_lang, set
 from ..index.db import Store
 from ..index.indexer import index_paths
 from ..search.hybrid import Hit, highlight_spans, search
+
+
+class Bridge(QObject):
+    """Lets a plain background thread hand its result to the UI thread."""
+    warmed = Signal(object)
 
 
 class Worker(QObject):
@@ -80,7 +86,9 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"Seekr {__version__}")
         self.resize(900, 640)
         self.store = Store(db_path())
-        self.embedder = E5Embedder() if model_ready() else None
+        self.embedder: E5Embedder | None = None  # loaded in the background, see start_warmup()
+        self.bridge = Bridge()
+        self.bridge.warmed.connect(self.on_warmed)
         self.folders = load_folders()
         self.thread_: QThread | None = None
 
@@ -117,10 +125,39 @@ class MainWindow(QMainWindow):
             group.addAction(act)
             self.lang_actions[code] = act
 
-        self.timer = QTimer(singleShot=True, interval=250)  # debounce while typing
+        self.timer = QTimer(singleShot=True, interval=100)  # debounce while typing
         self.timer.timeout.connect(self.run_search)
         self.box.textChanged.connect(lambda _: self.timer.start())
         self.retranslate()
+        self.start_warmup()
+
+    def start_warmup(self):
+        """Load the ONNX model and the vector matrix off the UI thread, so the window opens
+        instantly and the first search is as fast as the following ones."""
+        store, had_embedder = self.store, self.embedder is not None
+
+        def run():
+            emb = None
+            try:
+                if not had_embedder and model_ready():
+                    emb = E5Embedder()
+                    emb.embed_query("warm up")  # first ONNX run is slower: pay it here
+                store.warm()
+            except Exception:  # noqa: BLE001 - warm-up is best effort; search works without it
+                emb = None
+            try:
+                self.bridge.warmed.emit(emb)
+            except RuntimeError:  # window already closed
+                pass
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def on_warmed(self, emb):
+        if emb is not None:
+            self.embedder = emb
+            self.refresh_labels()
+            if self.box.text().strip():
+                self.run_search()  # re-run now that semantic search is available
 
     def change_language(self, code: str):
         set_lang(code)
@@ -188,8 +225,8 @@ class MainWindow(QMainWindow):
         self.reindex_btn.setEnabled(True)
         self.store.close()
         self.store = Store(db_path())
-        self.embedder = E5Embedder() if model_ready() else None
         self.refresh_labels()
+        self.start_warmup()  # reload the matrix (and the model, if it was just downloaded)
 
 
 def main() -> int:
