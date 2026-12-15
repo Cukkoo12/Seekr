@@ -119,9 +119,13 @@ pub fn index_paths(
     cancel: Option<&AtomicBool>,
 ) -> Report {
     let mut rep = Report::default();
+    match store.ensure_extractor(crate::EXTRACTOR_VERSION) {
+        Ok(r) => rep.rebuilt = r,
+        Err(e) => rep.errors.push((String::new(), e.to_string())),
+    }
     if let Some(e) = embedder.as_deref() {
         match store.ensure_model(e.model_id()) {
-            Ok(r) => rep.rebuilt = r,
+            Ok(r) => rep.rebuilt |= r,
             Err(e) => rep.errors.push((String::new(), e.to_string())),
         }
     }

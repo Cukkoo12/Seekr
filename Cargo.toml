@@ -1,6 +1,6 @@
 [package]
 name = "seekr"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 
 [dependencies]
@@ -26,17 +26,13 @@ walkdir = "3.1.1"
 zip = "9.9.0"
 
 [target."cfg(windows)".dependencies]
-windows = { version = "0.101.0", features = ["Win32_System_Console", "Win32_Globalization", "Win32_System_Com", "Win32_Foundation", "Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Foundation", "Foundation_Collections", "Globalization"] }
+windows = { version = "0.101.0", features = ["Win32_System_Console", "Win32_System_Threading", "Data_Pdf", "Win32_Globalization", "Win32_System_Com", "Win32_Foundation", "Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Foundation", "Foundation_Collections", "Globalization"] }
 
 [profile.release]
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
 strip = true
-
-[[bin]]
-name = "seekr-cli"
-path = "src/bin/seekr.rs"
 
 [[bin]]
 name = "Seekr"

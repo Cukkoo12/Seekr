@@ -2,33 +2,147 @@ use super::ocr;
 use crate::embed::BoxError;
 use std::path::Path;
 
-const MIN_CHARS: usize = 25;
+const MIN_LETTERS: usize = 25;
 
-/// Text layer per page; pages without text are OCR'd from the images they contain.
+/// True when a page's text layer is empty or debris (custom-encoded fonts often extract as
+/// a few stray symbols): such pages are rendered and read with OCR instead.
+fn unreadable(text: &str) -> bool {
+    let t = text.trim();
+    let letters = t.chars().filter(|c| c.is_alphanumeric()).count();
+    let visible = t.chars().filter(|c| !c.is_whitespace()).count();
+    letters < MIN_LETTERS || (letters as f32) / (visible as f32) < 0.5
+}
+
+/// Text layer per page; pages without usable text are rendered by Windows and read with OCR.
 pub fn read(path: &Path) -> Result<Vec<(String, String)>, BoxError> {
     let bytes = std::fs::read(path)?;
-    let pages = pdf_extract::extract_text_from_mem_by_pages(&bytes).map_err(|e| e.to_string())?;
-    let mut doc: Option<lopdf::Document> = None;
-    let mut out = Vec::new();
-    for (i, page_text) in pages.iter().enumerate() {
-        let n = (i + 1) as u32;
-        let mut text = page_text.trim().to_string();
-        let mut loc = format!("p. {n}");
-        if text.chars().count() < MIN_CHARS && ocr::available() {
-            if doc.is_none() {
-                doc = lopdf::Document::load_mem(&bytes).ok();
+    let extracted = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem_by_pages(&bytes));
+    let text_failed = !matches!(extracted, Ok(Ok(_)));
+    let text_pages: Vec<String> = extracted.ok().and_then(|r| r.ok()).unwrap_or_default();
+    let ocr_ok = ocr::available();
+    let total = if text_pages.is_empty() && ocr_ok { winpdf::page_count(&bytes) } else { text_pages.len() };
+    if text_failed && total == 0 {
+        return Err("could not read this PDF (damaged, encrypted or unsupported)".into());
+    }
+    let mut texts: Vec<String> = (0..total).map(|i| text_pages.get(i).map(|t| t.trim().to_string()).unwrap_or_default()).collect();
+    let mut ocr_pages = vec![false; total];
+    if ocr_ok {
+        let need: Vec<usize> = (0..total).filter(|&i| unreadable(&texts[i])).collect();
+        if !need.is_empty() {
+            let mut rendered = winpdf::ocr_pages(&bytes, &need);
+            let mut doc: Option<lopdf::Document> = None;
+            for i in need {
+                let mut t = rendered.remove(&i).unwrap_or_default();
+                if t.trim().is_empty() {
+                    // fall back to the images embedded in the page
+                    if doc.is_none() {
+                        doc = lopdf::Document::load_mem(&bytes).ok();
+                    }
+                    t = doc.as_ref().map(|d| ocr_page(d, (i + 1) as u32)).unwrap_or_default();
+                }
+                if !t.trim().is_empty() {
+                    texts[i] = t.trim().to_string();
+                    ocr_pages[i] = true;
+                }
             }
-            let ocr_text = doc.as_ref().map(|d| ocr_page(d, n)).unwrap_or_default();
-            if !ocr_text.is_empty() {
-                text = format!("{text}\n{ocr_text}").trim().to_string();
-                loc = format!("p. {n} (OCR)");
-            }
-        }
-        if !text.is_empty() {
-            out.push((loc, text));
         }
     }
-    Ok(out)
+    Ok(texts
+        .into_iter()
+        .enumerate()
+        .filter(|(_, t)| !t.is_empty())
+        .map(|(i, t)| (if ocr_pages[i] { format!("p. {} (OCR)", i + 1) } else { format!("p. {}", i + 1) }, t))
+        .collect())
+}
+
+/// Windows' built-in PDF renderer: draws pages to images that the OCR engine can read.
+#[cfg(windows)]
+mod winpdf {
+    use super::ocr;
+    use std::collections::HashMap;
+    use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
+    use windows::Storage::Streams::{DataReader, DataWriter, IRandomAccessStream, InMemoryRandomAccessStream};
+    use windows::core::Interface;
+
+    const RENDER_WIDTH: f32 = 1800.0; // ~200 dpi on an A4 page
+
+    fn open(bytes: &[u8]) -> windows::core::Result<PdfDocument> {
+        let stream = InMemoryRandomAccessStream::new()?;
+        let writer = DataWriter::CreateDataWriter(&stream.cast::<windows::Storage::Streams::IOutputStream>()?)?;
+        writer.WriteBytes(bytes)?;
+        writer.StoreAsync()?.join()?;
+        writer.FlushAsync()?.join()?;
+        writer.DetachStream()?;
+        stream.Seek(0)?;
+        let rs: IRandomAccessStream = stream.cast()?;
+        PdfDocument::LoadFromStreamAsync(&rs)?.join() // fails for encrypted files
+    }
+
+    fn render_png(doc: &PdfDocument, index: u32) -> windows::core::Result<Vec<u8>> {
+        let page = doc.GetPage(index)?;
+        let size = page.Size()?;
+        let scale = RENDER_WIDTH / size.Width.max(1.0);
+        let opts = PdfPageRenderOptions::new()?;
+        opts.SetDestinationWidth(RENDER_WIDTH as u32)?;
+        opts.SetDestinationHeight(((size.Height * scale) as u32).clamp(1, 9000))?;
+        let out = InMemoryRandomAccessStream::new()?;
+        let out_rs: IRandomAccessStream = out.cast()?;
+        page.RenderWithOptionsToStreamAsync(&out_rs, &opts)?.join()?;
+        let len = out.Size()? as u32;
+        let reader = DataReader::CreateDataReader(&out.GetInputStreamAt(0)?)?;
+        reader.LoadAsync(len)?.join()?;
+        let mut png = vec![0u8; len as usize];
+        reader.ReadBytes(&mut png)?;
+        Ok(png)
+    }
+
+    pub fn page_count(bytes: &[u8]) -> usize {
+        let bytes = bytes.to_vec();
+        ocr::on_worker(move || open(&bytes).and_then(|d| d.PageCount()).unwrap_or(0) as usize).unwrap_or(0)
+    }
+
+    /// OCR text of the given 0-based pages (pages that fail are simply missing from the result).
+    pub fn ocr_pages(bytes: &[u8], pages: &[usize]) -> HashMap<usize, String> {
+        let (bytes, pages) = (bytes.to_vec(), pages.to_vec());
+        ocr::on_worker(move || {
+            let mut out = HashMap::new();
+            let Ok(doc) = open(&bytes) else { return out };
+            for i in pages {
+                if let Ok(png) = render_png(&doc, i as u32) {
+                    if let Ok(text) = ocr::ocr_blocking(&png) {
+                        out.insert(i, text);
+                    }
+                }
+            }
+            out
+        })
+        .unwrap_or_default()
+    }
+}
+
+#[cfg(not(windows))]
+mod winpdf {
+    use std::collections::HashMap;
+    pub fn page_count(_: &[u8]) -> usize {
+        0
+    }
+    pub fn ocr_pages(_: &[u8], _: &[usize]) -> HashMap<usize, String> {
+        HashMap::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unreadable;
+
+    #[test]
+    fn debris_pages_are_detected() {
+        assert!(unreadable("› ü"));
+        assert!(unreadable("Å"));
+        assert!(unreadable(""));
+        assert!(unreadable("\u{1}\u{2}\u{3} ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ ####"));
+        assert!(!unreadable("Birinci sayfa: merhaba dunya, bu satir yeterince uzun bir metindir."));
+    }
 }
 
 fn ocr_page(doc: &lopdf::Document, page: u32) -> String {

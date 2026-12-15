@@ -105,6 +105,28 @@ impl Store {
         Ok(reset)
     }
 
+    pub fn meta_get(&self, key: &str) -> Option<String> {
+        self.con.query_row("SELECT value FROM meta WHERE key=?1", [key], |r| r.get(0)).ok()
+    }
+
+    /// Reset the index when the text extractor changed (old rows may hold garbage text).
+    pub fn ensure_extractor(&mut self, version: &str) -> Result<bool> {
+        let current: Option<String> =
+            self.con.query_row("SELECT value FROM meta WHERE key='extractor'", [], |r| r.get(0)).ok();
+        if current.as_deref() == Some(version) {
+            return Ok(false);
+        }
+        let reset = self.stats()?.files > 0;
+        if reset {
+            for t in ["chunks_fts", "vectors", "chunks", "files"] {
+                self.con.execute(&format!("DELETE FROM {t}"), [])?;
+            }
+        }
+        self.con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('extractor',?1)", [version])?;
+        self.matrix = None;
+        Ok(reset)
+    }
+
     // --- files ---
     pub fn all_file_states(&self) -> Result<HashMap<String, (f64, i64)>> {
         let mut st = self.con.prepare("SELECT path, mtime, size FROM files")?;

@@ -54,8 +54,8 @@ fn prune_does_not_touch_sibling_folders() {
     let (a, ab) = (base.join("a"), base.join("ab"));
     std::fs::create_dir_all(&a).unwrap();
     std::fs::create_dir_all(&ab).unwrap();
-    write(&a, "x.txt", "alpha");
-    write(&ab, "y.txt", "beta");
+    write(&a, "x.txt", "alpha centauri");
+    write(&ab, "y.txt", "beta version");
     let mut store = Store::memory().unwrap();
     index(&mut store, None, &[a.clone(), ab.clone()]);
     let r = index(&mut store, None, &[a.clone()]); // rescanning only "a" must keep "ab"
@@ -106,8 +106,8 @@ fn removing_a_folder_drops_only_its_files() {
     let (a, ab) = (base.join("a"), base.join("ab"));
     std::fs::create_dir_all(&a).unwrap();
     std::fs::create_dir_all(&ab).unwrap();
-    write(&a, "x.txt", "alpha");
-    write(&ab, "y.txt", "beta");
+    write(&a, "x.txt", "alpha centauri");
+    write(&ab, "y.txt", "beta version");
     let mut store = Store::memory().unwrap();
     index(&mut store, None, &[a.clone(), ab.clone()]);
     assert_eq!(store.remove_under(&a.to_string_lossy()).unwrap(), 1);
@@ -115,4 +115,42 @@ fn removing_a_folder_drops_only_its_files() {
     assert!(search(&mut store, None, "beta", 5).unwrap().len() == 1);
     assert!(search(&mut store, None, "alpha", 5).unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn html_is_indexed_as_text_not_markup() {
+    let dir = std::env::temp_dir().join(format!("seekr-html-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write(
+        &dir,
+        "page.html",
+        "<!DOCTYPE html><html><head><title>Flamingo</title><style>.x{color:red}</style><script>var telefonKodu=1;</script></head>\
+         <body><p>Telefon numaranızı güncelleyin.</p></body></html>",
+    );
+    let mut store = Store::memory().unwrap();
+    index(&mut store, None, &[dir.clone()]);
+    let hits = search(&mut store, None, "telefon", 5).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(!hits[0].snippet.contains('<') && !hits[0].snippet.contains("DOCTYPE"), "{}", hits[0].snippet);
+    assert!(search(&mut store, None, "telefonKodu", 5).unwrap().is_empty(), "script content must not be indexed");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn debris_chunks_are_not_indexed() {
+    let pairs = vec![(String::new(), "› ü".to_string()), (String::new(), "Å".to_string()), (String::new(), "Bu gerçek bir cümledir.".to_string())];
+    let chunks = seekr::chunk_pairs(&pairs);
+    assert_eq!(chunks.len(), 1);
+    assert!(chunks[0].1.contains("gerçek"));
+}
+
+#[test]
+fn extractor_version_change_rebuilds_the_index() {
+    let mut store = Store::memory().unwrap();
+    assert!(!store.ensure_extractor("1").unwrap());
+    store.add_file("a.txt", 1.0, 1, "txt", &[(String::new(), "merhaba dünya".into())], None).unwrap();
+    assert!(!store.ensure_extractor("1").unwrap());
+    assert!(store.ensure_extractor("2").unwrap()); // old rows may hold text the new extractor reads differently
+    assert_eq!(store.stats().unwrap().files, 0);
 }

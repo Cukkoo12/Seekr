@@ -60,6 +60,9 @@ struct App {
     busy: bool,
     welcome: Option<Welcome>,
     sheet_open: bool,
+    settings_open: bool,
+    /// "system", "light" or "dark"
+    theme: String,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     frames: u32,
@@ -140,6 +143,21 @@ fn column<R>(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::NONE.inner_margin(Margin::symmetric(pad as i8, 0)).show(ui, f).inner
 }
 
+fn apply_theme(ctx: &egui::Context, theme: &str) {
+    ctx.set_theme(match theme {
+        "light" => egui::ThemePreference::Light,
+        "dark" => egui::ThemePreference::Dark,
+        _ => egui::ThemePreference::System,
+    });
+}
+
+/// A text-only choice; the active one is bold and accent-coloured.
+fn choice(ui: &mut egui::Ui, label: &str, active: bool, p: &Palette) -> bool {
+    let text = RichText::new(label).color(if active { p.accent } else { p.ink2 });
+    let text = if active { text.font(FontId::new(14.5, strong_family())) } else { text };
+    ui.add(egui::Button::new(text).frame(false)).clicked() && !active
+}
+
 fn primary_button(text: &str, p: &Palette) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.to_string()).color(egui::Color32::WHITE).font(FontId::new(14.0, strong_family())))
         .fill(p.accent)
@@ -149,11 +167,6 @@ fn primary_button(text: &str, p: &Palette) -> egui::Button<'static> {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> App {
         theme::install(&cc.egui_ctx);
-        match std::env::var("SEEKR_THEME").as_deref() {
-            Ok("light") => cc.egui_ctx.set_theme(egui::ThemePreference::Light),
-            Ok("dark") => cc.egui_ctx.set_theme(egui::ThemePreference::Dark),
-            _ => {}
-        }
         let (tx, rx) = channel();
         let store = Store::open(db_path()).ok();
         let stats = store.as_ref().and_then(|s| s.stats().ok()).unwrap_or_default();
@@ -172,6 +185,8 @@ impl App {
             busy: false,
             welcome: None,
             sheet_open: false,
+            settings_open: false,
+            theme: load_setting("theme").and_then(|v| v.as_str().map(String::from)).unwrap_or_else(|| "system".into()),
             tx,
             rx,
             frames: 0,
@@ -182,10 +197,20 @@ impl App {
             app.query = q;
             app.changed_at = Some(Instant::now());
         }
+        if let Ok(forced) = std::env::var("SEEKR_THEME") {
+            app.theme = forced; // documentation screenshots
+        }
+        apply_theme(&cc.egui_ctx, &app.theme);
         app.start_warmup(&cc.egui_ctx);
         if std::env::var_os("SEEKR_AUTOINDEX").is_some() && !app.folders.is_empty() {
             let job = Job { index: app.folders.clone(), download: true, ..Default::default() };
             app.start_job(&cc.egui_ctx, job); // used for documentation screenshots/tests
+        }
+        // A newer Seekr reads some files differently (e.g. HTML, PDF): rebuild the index once.
+        let outdated = app.store.as_ref().is_some_and(|s| s.meta_get("extractor").as_deref() != Some(seekr::EXTRACTOR_VERSION));
+        if outdated && app.stats.files > 0 && !app.folders.is_empty() && !app.busy {
+            let job = Job { index: app.folders.clone(), download: true, ..Default::default() };
+            app.start_job(&cc.egui_ctx, job);
         }
         if app.folders.is_empty() && !load_setting("welcome_done").and_then(|v| v.as_bool()).unwrap_or(false) {
             app.welcome = Some(Welcome { items: suggested_folders() });
@@ -472,17 +497,6 @@ impl App {
                 ui.separator();
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(t("ui.language", &[])).color(p.ink2));
-                    ui.add_space(6.0);
-                    for (code, name) in LANGS {
-                        let active = lang() == code;
-                        let text = RichText::new(name).color(if active { p.accent } else { p.ink2 });
-                        let text = if active { text.font(FontId::new(14.5, strong_family())) } else { text };
-                        if ui.add(egui::Button::new(text).frame(false)).clicked() && !active {
-                            set_lang(code);
-                            save_setting("lang", json!(code));
-                        }
-                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.add(egui::Button::new(t("ui.close", &[])).frame(false)).clicked() {
                             close = true;
@@ -509,6 +523,62 @@ impl App {
         }
     }
 
+    // ---- settings sheet ------------------------------------------------------------------------
+    fn settings_ui(&mut self, ctx: &egui::Context) {
+        if !self.settings_open || self.welcome.is_some() {
+            return;
+        }
+        let p = pal(ctx);
+        let mut close = false;
+        let mut new_theme: Option<&'static str> = None;
+        egui::Modal::new(egui::Id::new("settings-modal"))
+            .frame(theme::sheet_frame(ctx))
+            .backdrop_color(egui::Color32::from_black_alpha(90))
+            .show(ctx, |ui| {
+                ui.set_width(420.0);
+                ui.label(RichText::new(t("ui.settings", &[])).font(FontId::new(22.0, strong_family())));
+                ui.add_space(16.0);
+                ui.label(RichText::new(t("ui.language", &[])).color(p.ink3).size(12.5));
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 20.0;
+                    for (code, name) in LANGS {
+                        if choice(ui, name, lang() == code, &p) {
+                            set_lang(code);
+                            save_setting("lang", json!(code));
+                        }
+                    }
+                });
+                ui.add_space(14.0);
+                ui.label(RichText::new(t("ui.theme", &[])).color(p.ink3).size(12.5));
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 20.0;
+                    for (key, label) in [("system", "ui.theme.system"), ("light", "ui.theme.light"), ("dark", "ui.theme.dark")] {
+                        if choice(ui, &t(label, &[]), self.theme == key, &p) {
+                            new_theme = Some(key);
+                        }
+                    }
+                });
+                ui.add_space(20.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add(egui::Button::new(t("ui.close", &[])).frame(false)).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        if let Some(th) = new_theme {
+            self.theme = th.to_string();
+            save_setting("theme", json!(th));
+            apply_theme(ctx, th);
+        }
+        if close || ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.settings_open = false;
+        }
+    }
+
     // ---- main window ---------------------------------------------------------------------------
     fn header(&mut self, ui: &mut egui::Ui, p: &Palette) {
         ui.add_space(26.0);
@@ -517,7 +587,7 @@ impl App {
                 ui.add(egui::Image::new((logo.id(), egui::vec2(26.0, 26.0))));
                 ui.add_space(8.0);
             }
-            let button_w = 104.0;
+            let button_w = 196.0;
             let field_w = (ui.available_width() - button_w - ui.spacing().item_spacing.x).max(120.0);
             let edit = egui::TextEdit::singleline(&mut self.query)
                 .frame(egui::Frame::NONE)
@@ -532,10 +602,13 @@ impl App {
             if resp.changed() {
                 self.changed_at = Some(Instant::now());
             }
-            if self.welcome.is_none() && !self.sheet_open && ui.memory(|m| m.focused().is_none()) {
+            if self.welcome.is_none() && !self.sheet_open && !self.settings_open && ui.memory(|m| m.focused().is_none()) {
                 resp.request_focus();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.add(egui::Button::new(RichText::new(t("ui.settings", &[])).color(p.ink2)).frame(false)).clicked() {
+                    self.settings_open = true;
+                }
                 if ui.add(egui::Button::new(RichText::new(t("ui.folders", &[])).color(p.ink2)).frame(false)).clicked() {
                     self.sheet_open = true;
                 }
@@ -692,7 +765,7 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
-        if self.welcome.is_some() || self.sheet_open {
+        if self.welcome.is_some() || self.sheet_open || self.settings_open {
             return;
         }
         if self.hits.is_empty() {
@@ -739,6 +812,9 @@ impl eframe::App for App {
             if self.frames == 10 && std::env::var_os("SEEKR_OPEN_SHEET").is_some() {
                 self.sheet_open = true;
             }
+            if self.frames == 10 && std::env::var_os("SEEKR_OPEN_SETTINGS").is_some() {
+                self.settings_open = true;
+            }
             if self.frames == 60 {
                 ctx.request_screenshot(move |img| {
                     let [w, h] = img.size();
@@ -774,6 +850,7 @@ impl eframe::App for App {
             });
         });
         self.sheet_ui(&ctx);
+        self.settings_ui(&ctx);
         self.welcome_ui(&ctx);
     }
 }
@@ -816,10 +893,10 @@ fn main() -> eframe::Result {
     if args.len() > 1 {
         // `Seekr.exe index|search|model|stats ...` runs the command-line interface
         attach_console();
-        std::process::exit(seekr::cli::main(args));
+        seekr::exit_now(seekr::cli::main(args));
     }
     if let Some(report) = std::env::var_os("SEEKR_SELFTEST") {
-        std::process::exit(if seekr::selftest::run(Path::new(&report)) { 0 } else { 1 });
+        seekr::exit_now(if seekr::selftest::run(Path::new(&report)) { 0 } else { 1 });
     }
     let icon = image::load_from_memory(ICON_PNG).ok().map(|i| {
         let rgba = i.to_rgba8();
@@ -836,9 +913,10 @@ fn main() -> eframe::Result {
     if let Some(icon) = icon {
         viewport = viewport.with_icon(icon);
     }
-    eframe::run_native(
+    let result = eframe::run_native(
         "Seekr",
         eframe::NativeOptions { viewport, ..Default::default() },
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
-    )
+    );
+    seekr::exit_now(if result.is_ok() { 0 } else { 1 })
 }

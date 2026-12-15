@@ -5,7 +5,8 @@ use crate::embed::BoxError;
 #[cfg(windows)]
 mod imp {
     use super::BoxError;
-    use std::sync::OnceLock;
+    use std::sync::mpsc::{Sender, channel};
+    use std::sync::{Mutex, OnceLock};
     use windows::Graphics::Imaging::{
         BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, BitmapTransform, ColorManagementMode, ExifOrientationMode,
     };
@@ -14,20 +15,54 @@ mod imp {
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
     use windows::core::Interface;
 
-    thread_local! {
-        static COM_READY: () = unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); };
+    type Task = Box<dyn FnOnce() + Send>;
+
+    /// All Windows Runtime work runs on one dedicated multithreaded-apartment thread. Calling
+    /// the blocking `join()` from a thread whose COM apartment is something else (for example
+    /// after ONNX Runtime initialised it) can spin forever.
+    fn worker() -> &'static Mutex<Sender<Task>> {
+        static TX: OnceLock<Mutex<Sender<Task>>> = OnceLock::new();
+        TX.get_or_init(|| {
+            let (tx, rx) = channel::<Task>();
+            std::thread::Builder::new()
+                .name("seekr-winrt".into())
+                .spawn(move || {
+                    unsafe {
+                        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                    }
+                    for task in rx {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task));
+                    }
+                })
+                .expect("could not start the Windows Runtime worker");
+            Mutex::new(tx)
+        })
+    }
+
+    /// Run `f` on the Windows Runtime worker thread and wait for its result.
+    pub fn on_worker<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+        let (rtx, rrx) = channel();
+        let task: Task = Box::new(move || {
+            let _ = rtx.send(f());
+        });
+        worker().lock().ok()?.send(task).ok()?;
+        rrx.recv().ok()
     }
 
     pub fn available() -> bool {
         static OK: OnceLock<bool> = OnceLock::new();
-        *OK.get_or_init(|| {
-            COM_READY.with(|_| {});
-            OcrEngine::TryCreateFromUserProfileLanguages().is_ok()
-        })
+        *OK.get_or_init(|| on_worker(|| OcrEngine::TryCreateFromUserProfileLanguages().is_ok()).unwrap_or(false))
     }
 
     pub fn ocr_image_bytes(data: &[u8]) -> Result<String, BoxError> {
-        COM_READY.with(|_| {});
+        let data = data.to_vec();
+        on_worker(move || ocr_blocking(&data).map_err(|e| e.to_string()))
+            .ok_or_else(|| BoxError::from("the OCR worker is not running"))?
+            .map_err(BoxError::from)
+    }
+
+    /// Must run on the worker thread.
+    pub fn ocr_blocking(data: &[u8]) -> Result<String, BoxError> {
         let engine = OcrEngine::TryCreateFromUserProfileLanguages()?;
         let stream = InMemoryRandomAccessStream::new()?;
         let writer = DataWriter::CreateDataWriter(&stream.cast::<windows::Storage::Streams::IOutputStream>()?)?;
@@ -72,4 +107,6 @@ mod imp {
     }
 }
 
+#[cfg(windows)]
+pub(crate) use imp::{on_worker, ocr_blocking};
 pub use imp::{available, ocr_image_bytes};

@@ -1,6 +1,7 @@
 //! Text extraction by file type. Each reader returns (location, text) pairs.
 
 mod docx;
+mod markup;
 pub mod ocr;
 mod pdf;
 
@@ -10,6 +11,8 @@ use std::path::Path;
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Text,
+    Html,
+    Rtf,
     Docx,
     Pdf,
     Image,
@@ -18,7 +21,9 @@ enum Kind {
 fn kind_of(path: &Path) -> Option<Kind> {
     let ext = path.extension()?.to_string_lossy().to_lowercase();
     Some(match ext.as_str() {
-        "txt" | "md" | "csv" | "log" | "json" | "html" | "htm" | "rtf" => Kind::Text,
+        "txt" | "md" | "csv" | "log" | "json" => Kind::Text,
+        "html" | "htm" => Kind::Html,
+        "rtf" => Kind::Rtf,
         "docx" => Kind::Docx,
         "pdf" => Kind::Pdf,
         "png" | "jpg" | "jpeg" | "bmp" | "tif" | "tiff" | "webp" => Kind::Image,
@@ -53,6 +58,8 @@ pub fn extract(path: &Path) -> Result<Vec<(String, String)>, BoxError> {
 fn extract_inner(path: &Path) -> Result<Vec<(String, String)>, BoxError> {
     match kind_of(path) {
         Some(Kind::Text) => Ok(vec![(String::new(), read_text(&std::fs::read(path)?))]),
+        Some(Kind::Html) => Ok(vec![(String::new(), markup::html_to_text(&read_text(&std::fs::read(path)?)))]),
+        Some(Kind::Rtf) => Ok(vec![(String::new(), markup::rtf_to_text(&read_text(&std::fs::read(path)?)))]),
         Some(Kind::Docx) => docx::read(path),
         Some(Kind::Pdf) => pdf::read(path),
         Some(Kind::Image) => {
