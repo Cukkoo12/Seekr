@@ -27,7 +27,7 @@ images (OCR). Built to work well on Turkish documents.
 ### Install
 
 **Windows:** download `Seekr-Setup-<version>.exe` from the [Releases](../../releases) page and run it.
-The semantic model (~120 MB) is downloaded once on first indexing; without it the app falls back to keyword search only.
+The semantic model (~60 MB) is downloaded once on first indexing (or with the **Download model** button); without it the app falls back to keyword search only.
 
 **From source (Windows / Linux / macOS):**
 
@@ -57,7 +57,7 @@ python -m seekr.ui.app            # launch the GUI
 | `extract/` | Per-format text extraction; OCR for empty PDF pages |
 | `index/db.py` | SQLite schema, FTS5, vector store |
 | `index/indexer.py` | Folder walk, incremental updates by mtime/size |
-| `embed/e5.py` | multilingual-e5-small (ONNX Runtime, CPU) with `query:`/`passage:` prefixes |
+| `embed/e5.py` | multilingual-e5-small, vocabulary pruned to Turkish/English (ONNX Runtime, CPU; MIT, derived from `intfloat/multilingual-e5-small`; rebuilt with `tools/prune_e5_vocab.py`) with `query:`/`passage:` prefixes |
 | `search/hybrid.py` | RRF fusion, excerpts and highlighting |
 | `ui/app.py`, `cli.py` | GUI and command line |
 
@@ -124,7 +124,7 @@ resimlerin (OCR) içini okur. Türkçe belgeler için tasarlandı.
 ### Kurulum
 
 **Windows:** [Releases](../../releases) sayfasından `Seekr-Setup-<sürüm>.exe` dosyasını indirip çalıştırın.
-İlk indekslemede anlamsal model (~120 MB) bir kez indirilir; indirilmezse uygulama yalnızca kelime araması yapar.
+İlk indekslemede (ya da **Modeli indir** düğmesiyle) anlamsal model (~60 MB) bir kez indirilir; indirilmezse uygulama yalnızca kelime araması yapar.
 
 **Kaynaktan (Windows / Linux / macOS):**
 

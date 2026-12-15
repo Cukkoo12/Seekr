@@ -35,3 +35,24 @@ def test_prune_does_not_touch_sibling_folders(tmp_path):
     index_paths(s, None, [a, ab])
     r = index_paths(s, None, [a])           # re-scanning only "a" must keep "ab" files
     assert r.removed == 0 and s.stats()["files"] == 2
+
+
+def test_model_change_rebuilds_index(tmp_path):
+    (tmp_path / "a.txt").write_text("Merhaba dünya", encoding="utf-8")
+    s = Store()
+    assert index_paths(s, None, [tmp_path]).added == 1           # keyword-only index, no vectors
+    assert s.stats()["vectors"] == 0
+
+    class Fake(HashEmbedder):
+        model_id = "fake-1"
+
+    e = Fake()
+    r = index_paths(s, e, [tmp_path])                             # model appears: full rebuild
+    assert r.rebuilt and r.added == 1 and s.stats()["vectors"] == s.stats()["chunks"] > 0
+    assert not index_paths(s, e, [tmp_path]).rebuilt              # same model: nothing to redo
+
+    class Other(HashEmbedder):
+        model_id = "fake-2"
+
+    r = index_paths(s, Other(), [tmp_path])                       # different model: rebuild again
+    assert r.rebuilt and r.added == 1 and s.stats()["files"] == 1

@@ -23,6 +23,7 @@ class Report:
     removed: int = 0
     skipped: int = 0
     errors: list[tuple[str, str]] = field(default_factory=list)
+    rebuilt: bool = False  # the index was reset because the embedding model changed
 
 
 def iter_files(roots: list[Path]):
@@ -56,6 +57,8 @@ def index_file(store: Store, embedder: Embedder | None, path: Path) -> bool:
 def index_paths(store: Store, embedder: Embedder | None, roots: list[Path],
                 progress: Callable[[str], None] | None = None, prune: bool = True) -> Report:
     rep = Report()
+    if embedder is not None:
+        rep.rebuilt = store.ensure_model(embedder.model_id)
     seen: set[str] = set()
     known = store.all_file_states()  # one query instead of one per file
     for p in iter_files(roots):

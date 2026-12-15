@@ -64,6 +64,27 @@ class Store:
     def close(self) -> None:
         self.con.close()
 
+    # --- model compatibility ---------------------------------------------
+    def ensure_model(self, model_id: str) -> bool:
+        """Make sure every stored vector comes from `model_id`.
+
+        Vectors from different models are not comparable, and files indexed without a model
+        have no vectors at all. In both cases the index is emptied so the next scan rebuilds
+        it completely. Returns True if the index was reset.
+        """
+        row = self.con.execute("SELECT value FROM meta WHERE key='embedder'").fetchone()
+        current = row[0] if row else None
+        if current == model_id:
+            return False
+        reset = self.stats()["files"] > 0
+        if reset:
+            for table in ("chunks_fts", "vectors", "chunks", "files"):
+                self.con.execute(f"DELETE FROM {table}")
+        self.con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('embedder',?)", (model_id,))
+        self.con.commit()
+        self._invalidate()
+        return reset
+
     # --- files -------------------------------------------------------
     def file_state(self, path: str) -> tuple[float, int] | None:
         r = self.con.execute("SELECT mtime,size FROM files WHERE path=?", (path,)).fetchone()

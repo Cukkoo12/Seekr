@@ -1,23 +1,31 @@
-"""multilingual-e5-small (ONNX, CPU). The model is downloaded on first use."""
+"""multilingual-e5-small, vocabulary pruned for Turkish/English (ONNX int8, CPU).
+
+Derived from intfloat/multilingual-e5-small (MIT); see tools/prune_e5_vocab.py. ~60 MB instead
+of ~135 MB with identical embeddings for Turkish/English text. Downloaded once on first use.
+"""
 from __future__ import annotations
 
+import hashlib
 import os
 import urllib.request
 from pathlib import Path
 
 import numpy as np
 
-REPO = "Xenova/multilingual-e5-small"
-FILES = {
-    "model.onnx": f"https://huggingface.co/{REPO}/resolve/main/onnx/model_quantized.onnx",
-    "tokenizer.json": f"https://huggingface.co/{REPO}/resolve/main/tokenizer.json",
+MODEL_ID = "e5-small-lite-1"  # stored with the index; a different id means different vectors
+BASE_URL = "https://github.com/Cukkoo12/seekr/releases/download/model-e5-small-lite-1"
+FILES = {  # name -> (url, sha256)
+    "model.onnx": (f"{BASE_URL}/model.onnx",
+                   "b4250c8ef123a2ac0dd95c643eca5b98181ea2bf992d8c3e7bb7c787be4a67ab"),
+    "tokenizer.json": (f"{BASE_URL}/tokenizer.json",
+                       "d828d239de2365de03a558bef98a936d64b4d3bec85b7e11fb50a9b511256f16"),
 }
 MAX_LEN = 512
 
 
 def default_model_dir() -> Path:
     base = os.environ.get("LOCALAPPDATA") or os.path.join(Path.home(), ".local", "share")
-    return Path(os.environ.get("SEEKR_MODEL_DIR", Path(base) / "Seekr" / "models" / "e5-small"))
+    return Path(os.environ.get("SEEKR_MODEL_DIR", Path(base) / "Seekr" / "models" / "e5-small-lite"))
 
 
 def model_ready(model_dir: Path | None = None) -> bool:
@@ -28,25 +36,31 @@ def model_ready(model_dir: Path | None = None) -> bool:
 def download_model(model_dir: Path | None = None, progress=None) -> Path:
     d = model_dir or default_model_dir()
     d.mkdir(parents=True, exist_ok=True)
-    for name, url in FILES.items():
+    for name, (url, sha256) in FILES.items():
         dest = d / name
         if dest.exists():
             continue
         tmp = dest.with_suffix(dest.suffix + ".part")
+        digest = hashlib.sha256()
         with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
             total = int(r.headers.get("Content-Length") or 0)
             done = 0
             while chunk := r.read(1 << 20):
                 f.write(chunk)
+                digest.update(chunk)
                 done += len(chunk)
                 if progress:
                     progress(name, done, total)
+        if digest.hexdigest() != sha256:  # never keep a corrupt or tampered download
+            tmp.unlink(missing_ok=True)
+            raise OSError(f"Checksum mismatch for {name}; the download was discarded.")
         tmp.replace(dest)
     return d
 
 
 class E5Embedder:
     dim = 384
+    model_id = MODEL_ID
 
     def __init__(self, model_dir: Path | None = None, threads: int | None = None):
         import onnxruntime as ort

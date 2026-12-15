@@ -10,6 +10,7 @@ from ..textutil import tokens
 
 class Embedder(Protocol):
     dim: int
+    model_id: str
 
     def embed_passages(self, texts: list[str]) -> np.ndarray: ...
     def embed_query(self, text: str) -> np.ndarray: ...
@@ -21,6 +22,8 @@ class HashEmbedder:
     For tests and as a fallback before the model is downloaded only; it provides no real
     semantic similarity, just vectorized word overlap.
     """
+
+    model_id = "hash-test"
 
     def __init__(self, dim: int = 256):
         self.dim = dim
