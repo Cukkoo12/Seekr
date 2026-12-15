@@ -12,7 +12,7 @@ images (OCR). Built to work well on Turkish documents. One small native program 
 
 ## English
 
-![Seekr screenshot (English UI)](docs/screenshot-en.png)
+![Seekr in action (English UI)](docs/demo-en.gif)
 
 ### Features
 
@@ -104,7 +104,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Türkçe
 
-![Seekr ekran görüntüsü (Türkçe arayüz)](docs/screenshot-tr.png)
+![Seekr çalışırken (Türkçe arayüz)](docs/demo-tr.gif)
 
 **Dosyalarınızın içinde arayan, tamamen yerel ve çevrimdışı çalışan masaüstü arama aracı** (Windows).
 Kelime araması (SQLite FTS5) ile anlam araması (çok dilli embedding) birleşir; PDF, Word, metin dosyaları ve

@@ -271,7 +271,7 @@ impl App {
         if outdated && app.stats.files > 0 && !app.folders.is_empty() && !app.busy {
             let job = Job { index: app.folders.clone(), download: true, ..Default::default() };
             app.start_job(&cc.egui_ctx, job);
-        } else if app.stats.files > 0 && !app.folders.is_empty() && !app.busy && std::env::var_os("SEEKR_SCREENSHOT").is_none() {
+        } else if app.stats.files > 0 && !app.folders.is_empty() && !app.busy && std::env::var_os("SEEKR_SCREENSHOT").is_none() && std::env::var_os("SEEKR_SCRIPT").is_none() {
             // catch up on changes made while Seekr was closed (unchanged files are skipped quickly)
             app.start_job(&cc.egui_ctx, Job { index: app.folders.clone(), ..Default::default() });
         }

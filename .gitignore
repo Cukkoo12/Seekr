@@ -5,3 +5,4 @@ dist/
 *.db
 models/
 __pycache__/
+launch/
