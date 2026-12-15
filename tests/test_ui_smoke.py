@@ -50,3 +50,28 @@ def test_language_switch(tmp_path, monkeypatch):
     finally:
         i18n.set_lang("en")
         app.processEvents()
+
+
+def test_model_button_visibility_and_failed_download(tmp_path, monkeypatch):
+    monkeypatch.setenv("SEEKR_HOME", str(tmp_path))
+    monkeypatch.setenv("SEEKR_MODEL_DIR", str(tmp_path / "none"))
+    try:
+        from PySide6.QtWidgets import QApplication
+    except ImportError as e:
+        pytest.skip(str(e))
+    app = QApplication.instance() or QApplication([])
+    from seekr import i18n
+    from seekr.ui import app as ui
+    i18n.set_lang("en")
+    w = ui.MainWindow()
+    assert not w.model_btn.isHidden()          # model missing -> button is offered
+
+    def boom(*a, **k):
+        raise OSError("no network")
+    monkeypatch.setattr(ui, "download_model", boom)
+    msgs = []
+    worker = ui.Worker([], need_model=True)
+    worker.message.connect(msgs.append)
+    worker.run()                               # must not raise; reports the failure
+    assert any("download failed" in m and "no network" in m for m in msgs)
+    app.processEvents()

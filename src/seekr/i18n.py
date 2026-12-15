@@ -45,6 +45,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "ui.mode.keyword": "keyword only (model not downloaded)",
         "ui.summary": "{folders} folders · {files} files · {chunks} chunks · mode: {mode}",
         "ui.results": "{n} results",
+        "ui.download_model": "Download model",
+        "ui.model_missing_tip": "Semantic search needs a one-time ~120 MB model download.",
+        "ui.model_ready": "Semantic model ready.",
+        "ui.model_failed": "Model download failed ({err}). Keyword search still works; "
+                           "check your internet connection and try again.",
         "ui.model_download": "Downloading the semantic model (~120 MB, one time only)…",
         "ui.model_progress": "Downloading model: {name} {done}/{total} MB",
         "ui.indexing": "Indexing: {name}",
@@ -82,6 +87,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "ui.mode.keyword": "yalnızca kelime (model indirilmedi)",
         "ui.summary": "{folders} klasör · {files} dosya · {chunks} parça · mod: {mode}",
         "ui.results": "{n} sonuç",
+        "ui.download_model": "Modeli indir",
+        "ui.model_missing_tip": "Anlamsal arama için bir kereye mahsus ~120 MB model indirilmesi gerekir.",
+        "ui.model_ready": "Anlamsal model hazır.",
+        "ui.model_failed": "Model indirilemedi ({err}). Kelime araması çalışmaya devam eder; "
+                           "internet bağlantınızı kontrol edip tekrar deneyin.",
         "ui.model_download": "Anlamsal model indiriliyor (~120 MB, yalnızca bir kez)…",
         "ui.model_progress": "Model indiriliyor: {name} {done}/{total} MB",
         "ui.indexing": "İndeksleniyor: {name}",

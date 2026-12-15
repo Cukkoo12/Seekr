@@ -49,17 +49,27 @@ class Worker(QObject):
 
     def run(self):
         try:
+            download_failed = False
             if self.need_model and not model_ready():
                 self.message.emit(t("ui.model_download"))
-                download_model(progress=lambda name, done, total: self.message.emit(
-                    t("ui.model_progress", name=name, done=done >> 20, total=total >> 20)))
-            emb = E5Embedder() if model_ready() else None
-            store = Store(db_path())
-            rep = index_paths(store, emb, [Path(f) for f in self.folders],
-                              progress=lambda f: self.message.emit(t("ui.indexing", name=Path(f).name)))
-            store.close()
-            self.message.emit(t("ui.done", added=rep.added, updated=rep.updated,
-                                removed=rep.removed, errors=len(rep.errors)))
+                try:
+                    download_model(progress=lambda name, done, total: self.message.emit(
+                        t("ui.model_progress", name=name, done=done >> 20, total=total >> 20)))
+                except Exception as e:  # noqa: BLE001 - keep going with keyword-only search
+                    download_failed = True
+                    self.message.emit(t("ui.model_failed", err=e))
+            if self.folders:
+                emb = E5Embedder() if model_ready() else None
+                store = Store(db_path())
+                rep = index_paths(store, emb, [Path(f) for f in self.folders],
+                                  progress=lambda f: self.message.emit(
+                                      t("ui.indexing", name=Path(f).name)))
+                store.close()
+                if not download_failed:  # do not hide the download error behind the summary
+                    self.message.emit(t("ui.done", added=rep.added, updated=rep.updated,
+                                        removed=rep.removed, errors=len(rep.errors)))
+            elif model_ready():
+                self.message.emit(t("ui.model_ready"))
         except Exception as e:  # noqa: BLE001 - surface any error to the user
             self.message.emit(t("ui.error", err=e))
         self.finished.emit()
@@ -102,8 +112,11 @@ class MainWindow(QMainWindow):
         self.add_btn.clicked.connect(self.add_folder)
         self.reindex_btn = QPushButton()
         self.reindex_btn.clicked.connect(self.reindex)
+        self.model_btn = QPushButton()
+        self.model_btn.clicked.connect(self.fetch_model)
         bar = QHBoxLayout()
         bar.addWidget(self.folder_label, 1)
+        bar.addWidget(self.model_btn)
         bar.addWidget(self.add_btn)
         bar.addWidget(self.reindex_btn)
         lay = QVBoxLayout()
@@ -170,12 +183,15 @@ class MainWindow(QMainWindow):
         self.box.setPlaceholderText(t("ui.placeholder"))
         self.add_btn.setText(t("ui.add_folder"))
         self.reindex_btn.setText(t("ui.reindex"))
+        self.model_btn.setText(t("ui.download_model"))
+        self.model_btn.setToolTip(t("ui.model_missing_tip"))
         self.lang_menu.setTitle(t("ui.language"))
         self.refresh_labels()
 
     def refresh_labels(self):
         s = self.store.stats()
         mode = t("ui.mode.hybrid") if self.embedder else t("ui.mode.keyword")
+        self.model_btn.setVisible(self.embedder is None and not model_ready())
         self.folder_label.setText(t("ui.summary", folders=len(self.folders), files=s["files"],
                                     chunks=s["chunks"], mode=mode))
 
@@ -208,11 +224,20 @@ class MainWindow(QMainWindow):
             self.reindex()
 
     def reindex(self):
-        if self.thread_ or not self.folders:
+        if self.folders:
+            self.run_worker(self.folders)
+
+    def fetch_model(self):
+        """Download the semantic model without indexing anything."""
+        self.run_worker([])
+
+    def run_worker(self, folders: list[str]):
+        if self.thread_:
             return
         self.reindex_btn.setEnabled(False)
+        self.model_btn.setEnabled(False)
         self.thread_ = QThread()
-        self.worker = Worker(self.folders, need_model=True)
+        self.worker = Worker(folders, need_model=True)
         self.worker.moveToThread(self.thread_)
         self.thread_.started.connect(self.worker.run)
         self.worker.message.connect(self.statusBar().showMessage)
@@ -223,6 +248,7 @@ class MainWindow(QMainWindow):
     def done_indexing(self):
         self.thread_ = None
         self.reindex_btn.setEnabled(True)
+        self.model_btn.setEnabled(True)
         self.store.close()
         self.store = Store(db_path())
         self.refresh_labels()
