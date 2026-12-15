@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "seekr"
-version = "0.1.6"
+version = "0.1.7"
 description = "Local, offline hybrid (keyword + semantic) search over the contents of your files"
 readme = "README.md"
 requires-python = ">=3.10"
