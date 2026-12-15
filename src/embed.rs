@@ -240,36 +240,93 @@ impl Embedder for E5Embedder {
     }
 }
 
-/// One model session for the whole process (window, background jobs, folder watcher): loaded on
-/// first use, shared through cheap clones. Saves ~100 MB and a second model load compared with one
-/// session per component. The lock is held per call, so a long indexing job never blocks a search
-/// for more than one batch.
-#[derive(Clone)]
-pub struct SharedEmbedder {
-    inner: Arc<Shared>,
+/// A value that is created on first use and dropped again after it has been idle for a while.
+/// Used for the model: ~140 MB of RAM that is only needed while searching or indexing.
+pub struct IdleCache<T> {
+    slot: Mutex<Option<T>>,
+    last_used: Mutex<std::time::Instant>,
+    idle: std::time::Duration,
 }
 
-struct Shared {
+impl<T: Send + 'static> IdleCache<T> {
+    pub fn new(idle: std::time::Duration) -> Arc<IdleCache<T>> {
+        let cache = Arc::new(IdleCache { slot: Mutex::new(None), last_used: Mutex::new(std::time::Instant::now()), idle });
+        // a small background thread that lets go of the value once nobody has used it for `idle`
+        let weak = Arc::downgrade(&cache);
+        let period = (idle / 4).clamp(std::time::Duration::from_millis(20), std::time::Duration::from_secs(10));
+        std::thread::Builder::new()
+            .name("seekr-idle".into())
+            .spawn(move || {
+                while let Some(c) = weak.upgrade() {
+                    c.unload_if_idle();
+                    drop(c);
+                    std::thread::sleep(period);
+                }
+            })
+            .ok();
+        cache
+    }
+
+    pub fn is_loaded(&self) -> bool {
+        self.slot.lock().map(|s| s.is_some()).unwrap_or(false)
+    }
+
+    /// Drop the value if it has been idle long enough (and is not in use right now).
+    pub fn unload_if_idle(&self) -> bool {
+        let idle_long_enough = self.last_used.lock().map(|t| t.elapsed() >= self.idle).unwrap_or(false);
+        if !idle_long_enough {
+            return false;
+        }
+        match self.slot.try_lock() {
+            Ok(mut slot) => slot.take().is_some(),
+            Err(_) => false, // in use
+        }
+    }
+
+    pub fn with<R>(
+        &self,
+        load: impl FnOnce() -> Result<T, BoxError>,
+        f: impl FnOnce(&mut T) -> Result<R, BoxError>,
+    ) -> Result<R, BoxError> {
+        let mut guard = self.slot.lock().map_err(|_| BoxError::from("the model lock is poisoned"))?;
+        if guard.is_none() {
+            *guard = Some(load()?);
+        }
+        let result = f(guard.as_mut().unwrap());
+        if let Ok(mut t) = self.last_used.lock() {
+            *t = std::time::Instant::now();
+        }
+        result
+    }
+}
+
+/// One model session for the whole process (window, background jobs, folder watcher): loaded on
+/// first use, unloaded after a couple of idle minutes, shared through cheap clones. Saves ~100 MB
+/// and a second model load compared with one session per component, and ~140 MB while idle. The
+/// lock is held per call, so a long indexing job never blocks a search for more than one batch.
+#[derive(Clone)]
+pub struct SharedEmbedder {
     dir: PathBuf,
-    model: Mutex<Option<E5Embedder>>,
+    cache: Arc<IdleCache<E5Embedder>>,
 }
 
 impl SharedEmbedder {
     /// The process-wide instance (uses the configured model folder).
     pub fn global() -> SharedEmbedder {
         static G: OnceLock<SharedEmbedder> = OnceLock::new();
-        G.get_or_init(|| SharedEmbedder {
-            inner: Arc::new(Shared { dir: crate::config::model_dir(), model: Mutex::new(None) }),
+        G.get_or_init(|| {
+            let secs = std::env::var("SEEKR_IDLE_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
+            SharedEmbedder { dir: crate::config::model_dir(), cache: IdleCache::new(std::time::Duration::from_secs(secs)) }
         })
         .clone()
     }
 
     pub fn model_files_present(&self) -> bool {
-        model_ready(&self.inner.dir)
+        model_ready(&self.dir)
     }
 
     pub fn is_loaded(&self) -> bool {
-        self.inner.model.lock().map(|m| m.is_some()).unwrap_or(false)
+        self.cache.is_loaded()
     }
 
     /// Load the model now (instead of at the first embedding). Returns false if it cannot be loaded.
@@ -278,11 +335,8 @@ impl SharedEmbedder {
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut E5Embedder) -> Result<R, BoxError>) -> Result<R, BoxError> {
-        let mut guard = self.inner.model.lock().map_err(|_| BoxError::from("the model lock is poisoned"))?;
-        if guard.is_none() {
-            *guard = Some(E5Embedder::new(&self.inner.dir, None)?);
-        }
-        f(guard.as_mut().unwrap())
+        let dir = self.dir.clone();
+        self.cache.with(move || E5Embedder::new(&dir, None), f)
     }
 }
 
@@ -295,6 +349,34 @@ impl Embedder for SharedEmbedder {
     }
     fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, BoxError> {
         self.with(|m| m.embed_query(text))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    #[test]
+    fn idle_cache_loads_lazily_and_lets_go_when_idle() {
+        let loads = Arc::new(AtomicUsize::new(0));
+        let cache: Arc<IdleCache<u32>> = IdleCache::new(Duration::from_millis(80));
+        assert!(!cache.is_loaded());
+        let l = loads.clone();
+        let v = cache.with(move || { l.fetch_add(1, Ordering::SeqCst); Ok(7) }, |x| Ok(*x + 1)).unwrap();
+        assert_eq!(v, 8);
+        assert!(cache.is_loaded());
+        // used again right away: still loaded, not loaded a second time
+        let l = loads.clone();
+        cache.with(move || { l.fetch_add(1, Ordering::SeqCst); Ok(7) }, |x| Ok(*x)).unwrap();
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        assert!(!cache.unload_if_idle(), "just used");
+        std::thread::sleep(Duration::from_millis(400)); // the idle thread unloads it
+        assert!(!cache.is_loaded());
+        let l = loads.clone();
+        cache.with(move || { l.fetch_add(1, Ordering::SeqCst); Ok(7) }, |x| Ok(*x)).unwrap();
+        assert_eq!(loads.load(Ordering::SeqCst), 2, "loaded again after being unloaded");
     }
 }
 

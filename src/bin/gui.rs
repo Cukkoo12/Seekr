@@ -55,6 +55,9 @@ struct App {
     /// the model is loaded and queries can use semantic search
     semantic: bool,
     shared: SharedEmbedder,
+    /// a model (re)load is running in the background
+    warming: bool,
+    ctx: egui::Context,
     folders: Vec<String>,
     query: String,
     changed_at: Option<Instant>,
@@ -227,6 +230,8 @@ impl App {
             store,
             semantic: false,
             shared: SharedEmbedder::global(),
+            warming: false,
+            ctx: cc.egui_ctx.clone(),
             folders: load_folders(),
             query: String::new(),
             changed_at: None,
@@ -317,6 +322,7 @@ impl App {
 
     /// Load the ONNX model and the vector matrix off the UI thread so the window opens instantly.
     fn start_warmup(&mut self, ctx: &egui::Context) {
+        self.warming = true;
         let (tx, ctx, shared) = (self.tx.clone(), ctx.clone(), self.shared.clone());
         std::thread::spawn(move || {
             let semantic = shared.model_files_present() && {
@@ -341,8 +347,18 @@ impl App {
             return;
         }
         let Some(store) = self.store.as_mut() else { return };
-        let emb: Option<&mut dyn Embedder> = if self.semantic { Some(&mut self.shared) } else { None };
-        match search(store, emb, &q, 30) {
+        // The model is unloaded after a couple of idle minutes to give its RAM back. If it is gone,
+        // show keyword results right away and bring it back in the background (the search is
+        // repeated as soon as it is ready), so typing never freezes.
+        let loaded = self.shared.is_loaded();
+        let reload = self.semantic && !loaded && !self.warming;
+        let emb: Option<&mut dyn Embedder> = if loaded { Some(&mut self.shared) } else { None };
+        let result = search(store, emb, &q, 30);
+        if reload {
+            let ctx = self.ctx.clone();
+            self.start_warmup(&ctx);
+        }
+        match result {
             Ok(h) => {
                 self.status = t("ui.results", &[("n", &h.len().to_string())]);
                 self.hits = h;
@@ -484,10 +500,11 @@ impl App {
                     }
                 }
                 Msg::Warmed { semantic, matrix } => {
+                    self.warming = false;
                     if let (Some(m), Some(store)) = (matrix, self.store.as_mut()) {
                         store.set_matrix(m);
                     }
-                    if semantic && !self.semantic {
+                    if semantic {
                         self.semantic = true;
                         if !self.query.trim().is_empty() {
                             self.run_search(); // semantic search is available now
