@@ -57,6 +57,7 @@ def index_paths(store: Store, embedder: Embedder | None, roots: list[Path],
                 progress: Callable[[str], None] | None = None, prune: bool = True) -> Report:
     rep = Report()
     seen: set[str] = set()
+    known = store.all_file_states()  # one query instead of one per file
     for p in iter_files(roots):
         key = str(p)
         seen.add(key)
@@ -65,7 +66,7 @@ def index_paths(store: Store, embedder: Embedder | None, roots: list[Path],
             if st.st_size > MAX_BYTES:
                 rep.skipped += 1
                 continue
-            old = store.file_state(key)
+            old = known.get(key)
             if old and abs(old[0] - st.st_mtime) < 1e-6 and old[1] == st.st_size:
                 rep.skipped += 1
                 continue
@@ -78,8 +79,9 @@ def index_paths(store: Store, embedder: Embedder | None, roots: list[Path],
             rep.errors.append((key, f"{type(e).__name__}: {e}"))
     if prune:
         roots_s = [str(r) for r in roots]
-        for key in store.all_paths():
-            if key not in seen and any(key.startswith(r) for r in roots_s):
+        prefixes = tuple(r.rstrip("\\/") + os.sep for r in roots_s)  # "C:\\a" must not match "C:\\ab"
+        for key in known:
+            if key not in seen and (key in roots_s or key.startswith(prefixes)):
                 store.remove_file(key)
                 rep.removed += 1
     return rep

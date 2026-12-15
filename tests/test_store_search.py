@@ -31,7 +31,7 @@ def test_prefix_matches_suffixes():
 def test_hybrid_and_remove():
     s, e = make()
     hits = search(s, e, "bütçe sunum")
-    assert hits[0].path == "a.txt" and "kelime" in hits[0].via
+    assert hits[0].path == "a.txt" and "keyword" in hits[0].via
     s.remove_file("a.txt")
     assert all(h.path != "a.txt" for h in search(s, e, "bütçe sunum"))
     assert s.stats()["files"] == 2 and s.stats()["vectors"] == 2

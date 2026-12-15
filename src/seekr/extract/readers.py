@@ -58,7 +58,7 @@ def read_pdf(path: Path, min_chars: int = 25) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     for n, page in enumerate(PdfReader(str(path)).pages, start=1):
         text = (page.extract_text() or "").strip()
-        loc = f"s. {n}"
+        loc = f"p. {n}"
         if len(text) < min_chars:
             ocr_parts = []
             try:
@@ -68,7 +68,7 @@ def read_pdf(path: Path, min_chars: int = 25) -> list[tuple[str, str]]:
                 pass
             ocr = "\n".join(p for p in ocr_parts if p.strip())
             if ocr:
-                text, loc = (text + "\n" + ocr).strip(), f"s. {n} (OCR)"
+                text, loc = (text + "\n" + ocr).strip(), f"p. {n} (OCR)"
         if text:
             out.append((loc, text))
     return out

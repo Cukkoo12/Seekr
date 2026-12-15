@@ -20,13 +20,29 @@ def _settings_file() -> Path:
     return data_dir() / "settings.json"
 
 
-def load_folders() -> list[str]:
+def load_settings() -> dict:
     try:
-        return json.loads(_settings_file().read_text(encoding="utf-8")).get("folders", [])
+        data = json.loads(_settings_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return []
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_settings(**changes) -> None:
+    """Merge `changes` into settings.json (other keys are preserved)."""
+    data = load_settings()
+    data.update(changes)
+    _settings_file().write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def load_setting(key: str, default=None):
+    return load_settings().get(key, default)
+
+
+def load_folders() -> list[str]:
+    folders = load_setting("folders", [])
+    return folders if isinstance(folders, list) else []
 
 
 def save_folders(folders: list[str]) -> None:
-    _settings_file().write_text(json.dumps({"folders": folders}, ensure_ascii=False, indent=2),
-                                encoding="utf-8")
+    save_settings(folders=folders)

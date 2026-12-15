@@ -17,7 +17,7 @@ class Hit:
     location: str
     snippet: str
     score: float
-    via: str  # "kelime", "anlam" veya "kelime+anlam"
+    via: str  # "keyword", "semantic" or "keyword+semantic" (localize with i18n.format_via)
 
 
 def snippet(text: str, query: str, width: int = 220) -> str:
@@ -49,7 +49,7 @@ def search(store: Store, embedder: Embedder | None, query: str, limit: int = 10,
         sem = [cid for cid, _ in store.semantic(embedder.embed_query(query), pool)]
     scores: dict[int, float] = {}
     src: dict[int, set[str]] = {}
-    for name, ranking in (("kelime", kw), ("anlam", sem)):
+    for name, ranking in (("keyword", kw), ("semantic", sem)):
         for rank, cid in enumerate(ranking):
             scores[cid] = scores.get(cid, 0.0) + 1.0 / (RRF_K + rank + 1)
             src.setdefault(cid, set()).add(name)
@@ -64,7 +64,7 @@ def search(store: Store, embedder: Embedder | None, query: str, limit: int = 10,
             continue
         seen_files[r.path] = seen_files.get(r.path, 0) + 1
         hits.append(Hit(r.path, r.location, snippet(r.text, query), scores[cid],
-                        "+".join(sorted(src[cid], reverse=True))))
+                        "+".join(n for n in ("keyword", "semantic") if n in src[cid])))
         if len(hits) >= limit:
             break
     return hits

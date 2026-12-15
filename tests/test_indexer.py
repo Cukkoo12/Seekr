@@ -23,3 +23,15 @@ def test_incremental(tmp_path):
     assert search(s, None, "kaplumbağa")[0].path == str(p)
     (tmp_path / "b.txt").unlink()
     assert index_paths(s, e, [tmp_path]).removed == 1
+
+
+def test_prune_does_not_touch_sibling_folders(tmp_path):
+    a, ab = tmp_path / "a", tmp_path / "ab"
+    a.mkdir()
+    ab.mkdir()
+    (a / "x.txt").write_text("alpha", encoding="utf-8")
+    (ab / "y.txt").write_text("beta", encoding="utf-8")
+    s = Store()
+    index_paths(s, None, [a, ab])
+    r = index_paths(s, None, [a])           # re-scanning only "a" must keep "ab" files
+    assert r.removed == 0 and s.stats()["files"] == 2

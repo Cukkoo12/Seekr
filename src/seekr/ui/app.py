@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QActionGroup, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -24,8 +24,9 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from ..config import db_path, load_folders, save_folders
+from ..config import db_path, load_folders, save_folders, save_settings
 from ..embed.e5 import E5Embedder, download_model, model_ready
+from ..i18n import LANG_NAMES, LANGS, format_location, format_via, get_lang, set_lang, t
 from ..index.db import Store
 from ..index.indexer import index_paths
 from ..search.hybrid import Hit, highlight_spans, search
@@ -43,18 +44,18 @@ class Worker(QObject):
     def run(self):
         try:
             if self.need_model and not model_ready():
-                self.message.emit("Anlamsal model indiriliyor (~120 MB, yalnızca bir kez)…")
-                download_model(progress=lambda n, d, t: self.message.emit(
-                    f"Model indiriliyor: {n} {d >> 20}/{t >> 20} MB"))
+                self.message.emit(t("ui.model_download"))
+                download_model(progress=lambda name, done, total: self.message.emit(
+                    t("ui.model_progress", name=name, done=done >> 20, total=total >> 20)))
             emb = E5Embedder() if model_ready() else None
             store = Store(db_path())
             rep = index_paths(store, emb, [Path(f) for f in self.folders],
-                              progress=lambda f: self.message.emit(f"İndeksleniyor: {Path(f).name}"))
+                              progress=lambda f: self.message.emit(t("ui.indexing", name=Path(f).name)))
             store.close()
-            self.message.emit(f"Bitti — eklenen {rep.added}, güncellenen {rep.updated}, "
-                              f"silinen {rep.removed}, hata {len(rep.errors)}")
+            self.message.emit(t("ui.done", added=rep.added, updated=rep.updated,
+                                removed=rep.removed, errors=len(rep.errors)))
         except Exception as e:  # noqa: BLE001 - surface any error to the user
-            self.message.emit(f"Hata: {e}")
+            self.message.emit(t("ui.error", err=e))
         self.finished.emit()
 
 
@@ -66,9 +67,9 @@ def render_hit(h: Hit, query: str) -> str:
                 html.escape(text[s:e]), "</b>"]
         last = e
     out.append(html.escape(text[last:]))
-    loc = f" · {html.escape(h.location)}" if h.location else ""
+    loc = f" · {html.escape(format_location(h.location))}" if h.location else ""
     return (f"<div><b>{html.escape(Path(h.path).name)}</b>{loc} "
-            f"<span style='color:#888'>({h.via})</span><br>"
+            f"<span style='color:#888'>({html.escape(format_via(h.via))})</span><br>"
             f"<span style='color:#666;font-size:11px'>{html.escape(h.path)}</span><br>"
             f"{''.join(out)}</div>")
 
@@ -83,19 +84,19 @@ class MainWindow(QMainWindow):
         self.folders = load_folders()
         self.thread_: QThread | None = None
 
-        self.box = QLineEdit(placeholderText="Dosyaların içinde ara… (Türkçe karakter şart değil)")
+        self.box = QLineEdit()
         self.box.setStyleSheet("font-size:18px;padding:8px")
         self.results = QListWidget()
         self.results.setWordWrap(True)
         self.results.itemActivated.connect(self.open_item)
         self.folder_label = QLabel()
-        add = QPushButton("Klasör ekle…")
-        add.clicked.connect(self.add_folder)
-        self.reindex_btn = QPushButton("Yeniden indeksle")
+        self.add_btn = QPushButton()
+        self.add_btn.clicked.connect(self.add_folder)
+        self.reindex_btn = QPushButton()
         self.reindex_btn.clicked.connect(self.reindex)
         bar = QHBoxLayout()
         bar.addWidget(self.folder_label, 1)
-        bar.addWidget(add)
+        bar.addWidget(self.add_btn)
         bar.addWidget(self.reindex_btn)
         lay = QVBoxLayout()
         lay.addWidget(self.box)
@@ -105,17 +106,41 @@ class MainWindow(QMainWindow):
         w.setLayout(lay)
         self.setCentralWidget(w)
         self.setStatusBar(QStatusBar())
+        self.lang_menu = self.menuBar().addMenu("")
+        group = QActionGroup(self)
+        self.lang_actions = {}
+        for code in LANGS:
+            act = self.lang_menu.addAction(LANG_NAMES[code])
+            act.setCheckable(True)
+            act.setChecked(code == get_lang())
+            act.triggered.connect(lambda _=False, c=code: self.change_language(c))
+            group.addAction(act)
+            self.lang_actions[code] = act
 
-        self.timer = QTimer(singleShot=True, interval=250)  # yazarken bekle (debounce)
+        self.timer = QTimer(singleShot=True, interval=250)  # debounce while typing
         self.timer.timeout.connect(self.run_search)
         self.box.textChanged.connect(lambda _: self.timer.start())
+        self.retranslate()
+
+    def change_language(self, code: str):
+        set_lang(code)
+        save_settings(lang=code)
+        self.retranslate()
+        if self.box.text().strip():
+            self.run_search()  # re-render results in the new language
+
+    def retranslate(self):
+        self.box.setPlaceholderText(t("ui.placeholder"))
+        self.add_btn.setText(t("ui.add_folder"))
+        self.reindex_btn.setText(t("ui.reindex"))
+        self.lang_menu.setTitle(t("ui.language"))
         self.refresh_labels()
 
     def refresh_labels(self):
         s = self.store.stats()
-        mode = "kelime + anlam" if self.embedder else "yalnızca kelime (model indirilmedi)"
-        self.folder_label.setText(f"{len(self.folders)} klasör · {s['files']} dosya · "
-                                  f"{s['chunks']} parça · mod: {mode}")
+        mode = t("ui.mode.hybrid") if self.embedder else t("ui.mode.keyword")
+        self.folder_label.setText(t("ui.summary", folders=len(self.folders), files=s["files"],
+                                    chunks=s["chunks"], mode=mode))
 
     def run_search(self):
         q = self.box.text().strip()
@@ -133,13 +158,13 @@ class MainWindow(QMainWindow):
                 label.sizeHint())))
             self.results.addItem(it)
             self.results.setItemWidget(it, label)
-        self.statusBar().showMessage(f"{len(hits)} sonuç")
+        self.statusBar().showMessage(t("ui.results", n=len(hits)))
 
     def open_item(self, item: QListWidgetItem):
         QDesktopServices.openUrl(QUrl.fromLocalFile(item.data(Qt.UserRole)))
 
     def add_folder(self):
-        d = QFileDialog.getExistingDirectory(self, "İndekslenecek klasör")
+        d = QFileDialog.getExistingDirectory(self, t("ui.pick_folder"))
         if d and d not in self.folders:
             self.folders.append(os.path.normpath(d))
             save_folders(self.folders)

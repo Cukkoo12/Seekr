@@ -49,12 +49,13 @@ class Store:
         self.con.row_factory = sqlite3.Row
         self.con.execute("PRAGMA foreign_keys=ON")
         self.con.executescript(SCHEMA)
+        self.con.execute("PRAGMA synchronous=NORMAL")  # safe with WAL, far fewer fsyncs
         self._matrix: tuple[np.ndarray, np.ndarray] | None = None
 
     def close(self) -> None:
         self.con.close()
 
-    # --- dosyalar -------------------------------------------------------
+    # --- files -------------------------------------------------------
     def file_state(self, path: str) -> tuple[float, int] | None:
         r = self.con.execute("SELECT mtime,size FROM files WHERE path=?", (path,)).fetchone()
         return (r["mtime"], r["size"]) if r else None
@@ -62,32 +63,47 @@ class Store:
     def all_paths(self) -> list[str]:
         return [r["path"] for r in self.con.execute("SELECT path FROM files")]
 
-    def remove_file(self, path: str) -> None:
+    def all_file_states(self) -> dict[str, tuple[float, int]]:
+        """path -> (mtime, size) for every indexed file, in a single query."""
+        return {r["path"]: (r["mtime"], r["size"])
+                for r in self.con.execute("SELECT path, mtime, size FROM files")}
+
+    def _delete_file(self, path: str) -> None:
         r = self.con.execute("SELECT id FROM files WHERE path=?", (path,)).fetchone()
         if not r:
             return
-        ids = [c["id"] for c in self.con.execute("SELECT id FROM chunks WHERE file_id=?", (r["id"],))]
-        self.con.executemany("DELETE FROM chunks_fts WHERE rowid=?", [(i,) for i in ids])
+        self.con.execute("DELETE FROM chunks_fts WHERE rowid IN "
+                         "(SELECT id FROM chunks WHERE file_id=?)", (r["id"],))
         self.con.execute("DELETE FROM files WHERE id=?", (r["id"],))  # chunks+vectors: CASCADE
-        self.con.commit()
         self._matrix = None
+
+    def remove_file(self, path: str) -> None:
+        self._delete_file(path)
+        self.con.commit()
 
     def add_file(self, path: str, mtime: float, size: int, kind: str,
                  chunks: list[tuple[str, str]], vectors: np.ndarray | None) -> None:
         """Add a file, replacing any previous version. chunks: [(location, text)]."""
-        self.remove_file(path)
-        cur = self.con.execute(
-            "INSERT INTO files(path,mtime,size,kind) VALUES(?,?,?,?)", (path, mtime, size, kind))
-        fid = cur.lastrowid
-        for i, (loc, text) in enumerate(chunks):
-            cid = self.con.execute(
-                "INSERT INTO chunks(file_id,idx,location,text) VALUES(?,?,?,?)",
-                (fid, i, loc, text)).lastrowid
-            self.con.execute("INSERT INTO chunks_fts(rowid,body) VALUES(?,?)", (cid, fold(text)))
+        try:  # one transaction per file: delete old version + insert new one
+            self._delete_file(path)
+            fid = self.con.execute(
+                "INSERT INTO files(path,mtime,size,kind) VALUES(?,?,?,?)",
+                (path, mtime, size, kind)).lastrowid
+            first = self.con.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM chunks").fetchone()[0]
+            ids = range(first, first + len(chunks))
+            self.con.executemany(
+                "INSERT INTO chunks(id,file_id,idx,location,text) VALUES(?,?,?,?,?)",
+                [(cid, fid, i, loc, text) for i, (cid, (loc, text)) in enumerate(zip(ids, chunks))])
+            self.con.executemany("INSERT INTO chunks_fts(rowid,body) VALUES(?,?)",
+                                 [(cid, fold(text)) for cid, (_, text) in zip(ids, chunks)])
             if vectors is not None:
-                self.con.execute("INSERT INTO vectors(chunk_id,vec) VALUES(?,?)",
-                                 (cid, vectors[i].astype(np.float32).tobytes()))
-        self.con.commit()
+                vecs = np.ascontiguousarray(vectors, dtype=np.float32)
+                self.con.executemany("INSERT INTO vectors(chunk_id,vec) VALUES(?,?)",
+                                     [(cid, vecs[i].tobytes()) for i, cid in enumerate(ids)])
+            self.con.commit()
+        except Exception:
+            self.con.rollback()
+            raise
         self._matrix = None
 
     def stats(self) -> dict[str, int]:
@@ -95,7 +111,7 @@ class Store:
         return {"files": q("SELECT COUNT(*) FROM files"), "chunks": q("SELECT COUNT(*) FROM chunks"),
                 "vectors": q("SELECT COUNT(*) FROM vectors")}
 
-    # --- arama ----------------------------------------------------------
+    # --- search ----------------------------------------------------------
     def keyword(self, query: str, limit: int = 50) -> list[int]:
         """Chunk ids ranked by BM25."""
         q = fts_query(query)
@@ -112,9 +128,9 @@ class Store:
             if not rows:
                 self._matrix = (np.zeros(0, dtype=np.int64), np.zeros((0, 0), dtype=np.float32))
             else:
-                ids = np.array([r[0] for r in rows], dtype=np.int64)
-                mat = np.vstack([np.frombuffer(r[1], dtype=np.float32) for r in rows])
-                self._matrix = (ids, mat)
+                ids = np.fromiter((r[0] for r in rows), dtype=np.int64, count=len(rows))
+                mat = np.frombuffer(b"".join(r[1] for r in rows), dtype=np.float32)
+                self._matrix = (ids, mat.reshape(len(rows), -1))
         return self._matrix
 
     def semantic(self, qvec: np.ndarray, limit: int = 50) -> list[tuple[int, float]]:
@@ -123,7 +139,11 @@ class Store:
         if len(ids) == 0:
             return []
         scores = mat @ qvec.astype(np.float32)
-        top = np.argsort(-scores)[:limit]
+        if limit < len(scores):  # partial selection is O(n) instead of a full O(n log n) sort
+            top = np.argpartition(-scores, limit)[:limit]
+            top = top[np.argsort(-scores[top])]
+        else:
+            top = np.argsort(-scores)
         return [(int(ids[i]), float(scores[i])) for i in top]
 
     def chunks(self, ids: list[int]) -> dict[int, ChunkRow]:

@@ -34,7 +34,7 @@ def test_pdf_pages(tmp_path):
     c.drawString(100, 750, "Ikinci sayfa: yapay zeka ve arama motoru uzerine uzun bir metin.")
     c.save()
     pages = extract(p)
-    assert [loc for loc, _ in pages] == ["s. 1", "s. 2"]
+    assert [loc for loc, _ in pages] == ["p. 1", "p. 2"]
     assert "arama motoru" in pages[1][1]
 
 

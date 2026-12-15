@@ -84,7 +84,7 @@ Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`, which tests, builds
 - RapidOCR's default model is Chinese/English-oriented and may misread `ç ğ ı ö ş ü`. ASCII-folded search mitigates this;
   switching to a Latin/Turkish recognition model is on the roadmap.
 - Folder watching (watchdog) is not wired into the GUI yet; re-indexing is manual.
-- The UI and CLI messages are currently in Turkish only.
+- The UI and CLI are bilingual (English / Türkçe). The language is auto-detected from your system; override it with the **Language** menu, `seekr --lang tr|en ...` or the `SEEKR_LANG` environment variable.
 
 ### Roadmap
 
@@ -93,7 +93,7 @@ Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`, which tests, builds
 - [ ] `.pptx`, `.xlsx`, `.epub` support
 - [ ] sqlite-vec for approximate search on large archives
 - [ ] Evaluation set (MRR / nDCG) and model comparison
-- [ ] English UI / localization
+- [x] English / Turkish UI and CLI messages
 
 ### License
 
@@ -148,7 +148,7 @@ Sorgu iki yoldan sıralanır ve RRF ile birleştirilir. Kök bulucu yerine *katl
 - OCR motorunun (RapidOCR) varsayılan modeli Çince/İngilizce ağırlıklıdır; `ç ğ ı ö ş ü` harflerinde hata yapabilir.
   ASCII katlamalı arama bunu kısmen telafi eder; Türkçe'ye uygun modele geçmek yol haritasında.
 - Klasör izleme henüz arayüze bağlı değil; yeniden indeksleme elle tetiklenir.
-- Arayüz ve komut satırı mesajları şu an yalnızca Türkçe.
+- Arayüz ve komut satırı çift dillidir (English / Türkçe). Dil sistemden otomatik algılanır; **Dil** menüsü, `seekr --lang tr|en ...` veya `SEEKR_LANG` ortam değişkeniyle değiştirilebilir.
 
 ### Lisans
 

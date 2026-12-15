@@ -27,3 +27,26 @@ def test_window_search(tmp_path, monkeypatch):
     w.run_search()
     assert w.results.count() == 1
     app.processEvents()
+
+
+def test_language_switch(tmp_path, monkeypatch):
+    monkeypatch.setenv("SEEKR_HOME", str(tmp_path))
+    monkeypatch.setenv("SEEKR_MODEL_DIR", str(tmp_path / "yok"))
+    try:
+        from PySide6.QtWidgets import QApplication
+    except ImportError as e:
+        pytest.skip(str(e))
+    from seekr import i18n
+    from seekr.config import load_setting
+    app = QApplication.instance() or QApplication([])
+    from seekr.ui.app import MainWindow
+    w = MainWindow()
+    try:
+        w.change_language("tr")
+        assert w.add_btn.text() == "Klasör ekle…" and "Türkçe karakter" in w.box.placeholderText()
+        w.change_language("en")
+        assert w.add_btn.text() == "Add folder…" and w.reindex_btn.text() == "Re-index"
+        assert load_setting("lang") == "en"
+    finally:
+        i18n.set_lang("en")
+        app.processEvents()

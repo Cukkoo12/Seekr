@@ -56,8 +56,7 @@ class E5Embedder:
         if not model_ready(d):
             raise FileNotFoundError(f"Model not found in {d}. Download it with `seekr model`.")
         so = ort.SessionOptions()
-        if threads:
-            so.intra_op_num_threads = threads
+        so.intra_op_num_threads = threads or max(1, (os.cpu_count() or 2) - 1)
         self.session = ort.InferenceSession(str(d / "model.onnx"), so,
                                             providers=["CPUExecutionProvider"])
         self.input_names = {i.name for i in self.session.get_inputs()}
@@ -65,10 +64,15 @@ class E5Embedder:
         self.tok.enable_truncation(MAX_LEN)
         self.tok.enable_padding()
 
-    def _embed(self, texts: list[str], batch: int = 16) -> np.ndarray:
+    def _embed(self, texts: list[str], batch: int = 32) -> np.ndarray:
+        if not texts:
+            return np.zeros((0, self.dim), np.float32)
+        # Sort by length so each batch pads to a similar size (less wasted computation),
+        # then restore the original order.
+        order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
         out = []
-        for i in range(0, len(texts), batch):
-            enc = self.tok.encode_batch(texts[i:i + batch])
+        for i in range(0, len(order), batch):
+            enc = self.tok.encode_batch([texts[j] for j in order[i:i + batch]])
             ids = np.array([e.ids for e in enc], dtype=np.int64)
             mask = np.array([e.attention_mask for e in enc], dtype=np.int64)
             feed = {"input_ids": ids, "attention_mask": mask}
@@ -79,7 +83,10 @@ class E5Embedder:
             pooled = (hidden * m).sum(1) / np.clip(m.sum(1), 1e-9, None)  # mean pooling
             pooled /= np.clip(np.linalg.norm(pooled, axis=1, keepdims=True), 1e-9, None)
             out.append(pooled.astype(np.float32))
-        return np.vstack(out) if out else np.zeros((0, self.dim), np.float32)
+        sorted_vecs = np.vstack(out)
+        result = np.empty_like(sorted_vecs)
+        result[order] = sorted_vecs
+        return result
 
     # Prefixes required by the E5 model
     def embed_passages(self, texts: list[str]) -> np.ndarray:
