@@ -1,4 +1,4 @@
-"""Komut satırı arayüzü: seekr index | search | model | stats"""
+"""Command-line interface: seekr index | search | model | stats"""
 from __future__ import annotations
 
 import argparse

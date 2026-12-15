@@ -1,4 +1,4 @@
-"""SQLite deposu: dosyalar, parçalar, FTS5 ve vektörler."""
+"""SQLite store: files, chunks, FTS5 and vectors."""
 from __future__ import annotations
 
 import sqlite3
@@ -74,7 +74,7 @@ class Store:
 
     def add_file(self, path: str, mtime: float, size: int, kind: str,
                  chunks: list[tuple[str, str]], vectors: np.ndarray | None) -> None:
-        """Dosyayı (varsa eskisini silerek) ekle. chunks: [(location, text)]."""
+        """Add a file, replacing any previous version. chunks: [(location, text)]."""
         self.remove_file(path)
         cur = self.con.execute(
             "INSERT INTO files(path,mtime,size,kind) VALUES(?,?,?,?)", (path, mtime, size, kind))
@@ -97,7 +97,7 @@ class Store:
 
     # --- arama ----------------------------------------------------------
     def keyword(self, query: str, limit: int = 50) -> list[int]:
-        """BM25 sırasıyla chunk id listesi."""
+        """Chunk ids ranked by BM25."""
         q = fts_query(query)
         if not q:
             return []
@@ -118,7 +118,7 @@ class Store:
         return self._matrix
 
     def semantic(self, qvec: np.ndarray, limit: int = 50) -> list[tuple[int, float]]:
-        """Kosinüs benzerliğine göre (chunk id, skor). Vektörler L2-normalize varsayılır."""
+        """(chunk id, score) by cosine similarity. Vectors are assumed L2-normalized."""
         ids, mat = self._load_matrix()
         if len(ids) == 0:
             return []

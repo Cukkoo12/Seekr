@@ -1,4 +1,4 @@
-"""PySide6 masaüstü arayüzü."""
+"""PySide6 desktop interface."""
 from __future__ import annotations
 
 import html
@@ -32,7 +32,7 @@ from ..search.hybrid import Hit, highlight_spans, search
 
 
 class Worker(QObject):
-    """Ağır işleri (indeksleme, model indirme) arayüzü dondurmadan yapar."""
+    """Runs heavy work (indexing, model download) without freezing the UI."""
     message = Signal(str)
     finished = Signal()
 
@@ -53,7 +53,7 @@ class Worker(QObject):
             store.close()
             self.message.emit(f"Bitti — eklenen {rep.added}, güncellenen {rep.updated}, "
                               f"silinen {rep.removed}, hata {len(rep.errors)}")
-        except Exception as e:  # noqa: BLE001 - kullanıcıya göster
+        except Exception as e:  # noqa: BLE001 - surface any error to the user
             self.message.emit(f"Hata: {e}")
         self.finished.emit()
 

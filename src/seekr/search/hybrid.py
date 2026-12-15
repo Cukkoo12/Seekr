@@ -1,4 +1,4 @@
-"""Kelime (BM25) ve anlam (kosinüs) sonuçlarını Reciprocal Rank Fusion ile birleştirir."""
+"""Fuse keyword (BM25) and semantic (cosine) rankings with Reciprocal Rank Fusion."""
 from __future__ import annotations
 
 import re
@@ -21,7 +21,7 @@ class Hit:
 
 
 def snippet(text: str, query: str, width: int = 220) -> str:
-    """Sorgu kelimesinin geçtiği yerden kısa bir alıntı döndür."""
+    """Return a short excerpt around the first query-word match."""
     qt = set(tokens(query))
     words = text.split()
     pos = next((i for i, w in enumerate(words) if qt & set(tokens(w))), 0)
@@ -31,7 +31,7 @@ def snippet(text: str, query: str, width: int = 220) -> str:
 
 
 def highlight_spans(text: str, query: str) -> list[tuple[int, int]]:
-    """Orijinal metinde sorgu kelimeleriyle eşleşen (başlangıç, bitiş) aralıkları."""
+    """(start, end) spans in the original text that match the query words."""
     qt = tokens(query)
     spans = []
     for m in re.finditer(r"\w+", text, re.UNICODE):
@@ -59,7 +59,7 @@ def search(store: Store, embedder: Embedder | None, query: str, limit: int = 10,
     seen_files: dict[str, int] = {}
     for cid in top:
         r = rows[cid]
-        # aynı dosyadan en fazla 2 parça göster
+        # show at most 2 chunks per file
         if seen_files.get(r.path, 0) >= 2:
             continue
         seen_files[r.path] = seen_files.get(r.path, 0) + 1

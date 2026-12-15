@@ -1,4 +1,4 @@
-"""Dosya türüne göre metin çıkarıcılar. Her çıkarıcı [(konum, metin)] döndürür."""
+"""Text extractors by file type. Each returns a list of (location, text) pairs."""
 from __future__ import annotations
 
 from pathlib import Path

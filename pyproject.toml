@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "seekr"
 version = "0.1.0"
-description = "Dosyalarınızın içinde arayan yerel, çevrimdışı, hibrit (kelime + anlam) arama aracı"
+description = "Local, offline hybrid (keyword + semantic) search over the contents of your files"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

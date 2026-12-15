@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-_ENCODINGS = ("utf-8-sig", "cp1254", "iso-8859-9", "utf-16")  # Windows'ta sık: cp1254 (Türkçe)
+_ENCODINGS = ("utf-8-sig", "cp1254", "iso-8859-9", "utf-16")  # cp1254 (Turkish) is common on Windows
 
 
 def read_text(path: Path) -> list[tuple[str, str]]:
@@ -52,7 +52,7 @@ def read_image(path: Path) -> list[tuple[str, str]]:
 
 
 def read_pdf(path: Path, min_chars: int = 25) -> list[tuple[str, str]]:
-    """Metin katmanını oku; boş (taranmış) sayfalar için içindeki görüntülere OCR uygula."""
+    """Read the text layer; run OCR on images inside empty (scanned) pages."""
     from pypdf import PdfReader
 
     out: list[tuple[str, str]] = []
@@ -64,7 +64,7 @@ def read_pdf(path: Path, min_chars: int = 25) -> list[tuple[str, str]]:
             try:
                 for img in page.images:
                     ocr_parts.append(ocr_image_bytes(img.data))
-            except Exception:  # noqa: BLE001, S110 - bozuk görüntü sayfayı düşürmesin
+            except Exception:  # noqa: BLE001, S110 - a broken image must not drop the page
                 pass
             ocr = "\n".join(p for p in ocr_parts if p.strip())
             if ocr:

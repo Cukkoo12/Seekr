@@ -15,7 +15,7 @@ def test_incremental(tmp_path):
     r = index_paths(s, e, [tmp_path])
     assert (r.added, r.updated, r.removed) == (2, 0, 0) and len(r.errors) == 1
     r = index_paths(s, e, [tmp_path])
-    assert r.added == 0 and r.skipped >= 2                      # değişmeyen dosyalar atlanır
+    assert r.added == 0 and r.skipped >= 2                      # unchanged files are skipped
     p = tmp_path / "a.txt"
     p.write_text("tamamen yeni metin kaplumbağa", encoding="utf-8")
     os.utime(p, (p.stat().st_atime, p.stat().st_mtime + 5))

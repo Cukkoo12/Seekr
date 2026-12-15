@@ -1,4 +1,4 @@
-"""Türkçe'ye duyarlı metin normalizasyonu ve parçalama."""
+"""Turkish-aware text normalization and chunking."""
 from __future__ import annotations
 
 import re
@@ -11,15 +11,15 @@ _WORD = re.compile(r"\w+", re.UNICODE)
 
 
 def tr_lower(text: str) -> str:
-    """Türkçe kurallarıyla küçük harfe çevir (I→ı, İ→i)."""
+    """Lowercase using Turkish rules (I→ı, İ→i)."""
     return text.translate(_TR_LOWER).lower().replace("i̇", "i")
 
 
 def fold(text: str) -> str:
-    """Arama için katla: küçük harf + Türkçe/aksanlı harfleri ASCII karşılığına indir.
+    """Fold for searching: lowercase and map Turkish/accented letters to ASCII.
 
-    "ÇALIŞMA", "çalışma" ve "calisma" aynı biçime düşer; böylece klavyesinde Türkçe
-    karakter olmayan kullanıcı da sonuç bulur.
+    "ÇALIŞMA", "çalışma" and "calisma" all fold to the same form, so users without a
+    Turkish keyboard still find their documents.
     """
     text = tr_lower(text).translate(_FOLD)
     text = unicodedata.normalize("NFKD", text)
@@ -31,11 +31,11 @@ def tokens(text: str) -> list[str]:
 
 
 def fts_query(query: str, prefix: bool = True) -> str:
-    """Kullanıcı sorgusunu güvenli bir FTS5 MATCH ifadesine çevir.
+    """Turn a user query into a safe FTS5 MATCH expression.
 
-    Her kelime tırnaklanır (FTS operatörleri etkisizleşir); son kelimeye ön ek
-    eşleşmesi (`*`) eklenir. Türkçe'deki ek zenginliği için ön ek araması
-    "kitap" → "kitaplarımız" gibi biçimleri yakalar.
+    Every word is quoted (so FTS operators are neutralized) and the last word gets a
+    prefix match (`*`). Because Turkish is agglutinative, prefix search lets
+    "kitap" match forms such as "kitaplarımız".
     """
     toks = tokens(query)
     if not toks:
@@ -50,14 +50,14 @@ def fts_query(query: str, prefix: bool = True) -> str:
 class Chunk:
     text: str
     index: int
-    location: str = ""  # örn. "s. 3"
+    location: str = ""  # e.g. "p. 3"
 
 
 def chunk_text(text: str, location: str = "", size: int = 180, overlap: int = 30,
                start_index: int = 0) -> list[Chunk]:
-    """Metni ~`size` kelimelik, `overlap` kelime örtüşmeli parçalara böl."""
+    """Split text into chunks of ~`size` words with `overlap` words of overlap."""
     if size <= overlap:
-        raise ValueError("size, overlap'ten büyük olmalı")
+        raise ValueError("size must be greater than overlap")
     words = text.split()
     if not words:
         return []

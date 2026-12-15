@@ -1,4 +1,4 @@
-"""multilingual-e5-small (ONNX, CPU). Model ilk kullanımda indirilir."""
+"""multilingual-e5-small (ONNX, CPU). The model is downloaded on first use."""
 from __future__ import annotations
 
 import os
@@ -54,7 +54,7 @@ class E5Embedder:
 
         d = model_dir or default_model_dir()
         if not model_ready(d):
-            raise FileNotFoundError(f"Model bulunamadı: {d}. `seekr model` ile indirin.")
+            raise FileNotFoundError(f"Model not found in {d}. Download it with `seekr model`.")
         so = ort.SessionOptions()
         if threads:
             so.intra_op_num_threads = threads
@@ -81,7 +81,7 @@ class E5Embedder:
             out.append(pooled.astype(np.float32))
         return np.vstack(out) if out else np.zeros((0, self.dim), np.float32)
 
-    # E5 modeli için zorunlu önekler
+    # Prefixes required by the E5 model
     def embed_passages(self, texts: list[str]) -> np.ndarray:
         return self._embed([f"passage: {t}" for t in texts])
 

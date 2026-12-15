@@ -1,4 +1,4 @@
-"""Klasörleri tarar, değişen dosyaları artımlı olarak indeksler."""
+"""Walk folders and index changed files incrementally."""
 from __future__ import annotations
 
 import os
@@ -40,7 +40,7 @@ def iter_files(roots: list[Path]):
 
 
 def index_file(store: Store, embedder: Embedder | None, path: Path) -> bool:
-    """Tek dosyayı indeksle. İçerik çıkmazsa False."""
+    """Index a single file. Returns False if no text could be extracted."""
     st = path.stat()
     chunks: list[tuple[str, str]] = []
     for loc, text in extract(path):
@@ -74,7 +74,7 @@ def index_paths(store: Store, embedder: Embedder | None, roots: list[Path],
             if index_file(store, embedder, p):
                 rep.updated += bool(old)
                 rep.added += not old
-        except Exception as e:  # noqa: BLE001 - bozuk/şifreli dosya tüm taramayı durdurmasın
+        except Exception as e:  # noqa: BLE001 - a corrupt/encrypted file must not abort the whole scan
             rep.errors.append((key, f"{type(e).__name__}: {e}"))
     if prune:
         roots_s = [str(r) for r in roots]

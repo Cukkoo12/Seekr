@@ -1,4 +1,4 @@
-; Inno Setup: ISCC /DAppVersion=0.1.0 packaging\installer.iss  →  dist\Seekr-Setup-<sürüm>.exe
+; Inno Setup: ISCC /DAppVersion=0.1.0 packaging\installer.iss  →  dist\Seekr-Setup-<version>.exe
 #ifndef AppVersion
   #define AppVersion "0.1.0"
 #endif

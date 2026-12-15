@@ -11,7 +11,7 @@ def test_window_search(tmp_path, monkeypatch):
     monkeypatch.setenv("SEEKR_MODEL_DIR", str(tmp_path / "yok"))
     try:
         from PySide6.QtWidgets import QApplication
-    except ImportError as e:  # Qt'nin sistem kütüphaneleri yoksa (başsız CI)
+    except ImportError as e:  # Qt system libraries missing (headless CI)
         pytest.skip(str(e))
 
     from seekr.index.db import Store

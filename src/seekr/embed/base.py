@@ -16,10 +16,10 @@ class Embedder(Protocol):
 
 
 class HashEmbedder:
-    """Deterministik, modelsiz gömücü (hash'lenmiş kelime torbası).
+    """Deterministic, model-free embedder (hashed bag of words).
 
-    Yalnızca testler ve model indirilmeden önceki yedek mod içindir; gerçek anlamsal
-    benzerlik sağlamaz, kelime örtüşmesini vektörleştirir.
+    For tests and as a fallback before the model is downloaded only; it provides no real
+    semantic similarity, just vectorized word overlap.
     """
 
     def __init__(self, dim: int = 256):
