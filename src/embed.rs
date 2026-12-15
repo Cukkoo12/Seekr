@@ -4,7 +4,7 @@
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use tokenizers::{PaddingParams, PaddingStrategy, Tokenizer, TruncationParams};
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -149,10 +149,18 @@ impl E5Embedder {
             return Err(format!("Model not found in {}. Download it with `seekr model`.", dir.display()).into());
         }
         let env = ort_env()?;
-        let n = threads.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).min(8));
+        let n = threads
+            .or_else(|| std::env::var("SEEKR_THREADS").ok().and_then(|v| v.parse().ok()))
+            .unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).min(8));
+        // Spinning threads keep burning CPU and collapse when other programs compete for the cores.
+        let spin = false;
         let session = ort::session::Session::builder(env)
             .map_err(ort_err)?
             .with_intra_threads(n)
+            .map_err(ort_err)?
+            .with_intra_op_spinning(spin)
+            .map_err(ort_err)?
+            .with_inter_op_spinning(spin)
             .map_err(ort_err)?
             .commit_from_file(dir.join("model.onnx"))
             .map_err(ort_err)?;
@@ -229,6 +237,64 @@ impl Embedder for E5Embedder {
     }
     fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, BoxError> {
         Ok(self.embed(&[format!("query: {text}")])?.remove(0))
+    }
+}
+
+/// One model session for the whole process (window, background jobs, folder watcher): loaded on
+/// first use, shared through cheap clones. Saves ~100 MB and a second model load compared with one
+/// session per component. The lock is held per call, so a long indexing job never blocks a search
+/// for more than one batch.
+#[derive(Clone)]
+pub struct SharedEmbedder {
+    inner: Arc<Shared>,
+}
+
+struct Shared {
+    dir: PathBuf,
+    model: Mutex<Option<E5Embedder>>,
+}
+
+impl SharedEmbedder {
+    /// The process-wide instance (uses the configured model folder).
+    pub fn global() -> SharedEmbedder {
+        static G: OnceLock<SharedEmbedder> = OnceLock::new();
+        G.get_or_init(|| SharedEmbedder {
+            inner: Arc::new(Shared { dir: crate::config::model_dir(), model: Mutex::new(None) }),
+        })
+        .clone()
+    }
+
+    pub fn model_files_present(&self) -> bool {
+        model_ready(&self.inner.dir)
+    }
+
+    pub fn is_loaded(&self) -> bool {
+        self.inner.model.lock().map(|m| m.is_some()).unwrap_or(false)
+    }
+
+    /// Load the model now (instead of at the first embedding). Returns false if it cannot be loaded.
+    pub fn ensure_loaded(&self) -> bool {
+        self.with(|_| Ok(())).is_ok()
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&mut E5Embedder) -> Result<R, BoxError>) -> Result<R, BoxError> {
+        let mut guard = self.inner.model.lock().map_err(|_| BoxError::from("the model lock is poisoned"))?;
+        if guard.is_none() {
+            *guard = Some(E5Embedder::new(&self.inner.dir, None)?);
+        }
+        f(guard.as_mut().unwrap())
+    }
+}
+
+impl Embedder for SharedEmbedder {
+    fn model_id(&self) -> &str {
+        MODEL_ID
+    }
+    fn embed_passages(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, BoxError> {
+        self.with(|m| m.embed_passages(texts))
+    }
+    fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, BoxError> {
+        self.with(|m| m.embed_query(text))
     }
 }
 

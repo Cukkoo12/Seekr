@@ -6,7 +6,7 @@ use crate::embed::Embedder;
 use crate::extract::{extract, supported};
 use std::collections::HashSet;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
 
@@ -178,6 +178,136 @@ fn process(
     Ok(())
 }
 
+/// A file that needs (re)reading, with the stat info taken during the scan.
+struct Todo {
+    path: PathBuf,
+    key: String,
+    mtime: f64,
+    size: i64,
+    existed: bool,
+}
+
+type Chunks = Vec<(String, String)>;
+
+/// Embed the chunks of several files in one go (the model is far more efficient on larger batches
+/// than on one or two chunks per small file) and store every file.
+fn flush_batch(
+    store: &mut Store,
+    mut embedder: Option<&mut (dyn Embedder + '_)>,
+    todo: &[Todo],
+    batch: &mut Vec<(usize, Chunks)>,
+    rep: &mut Report,
+) {
+    if batch.is_empty() {
+        return;
+    }
+    let texts: Vec<String> = batch.iter().flat_map(|(_, c)| c.iter().map(|(_, t)| t.clone())).collect();
+    let vectors = match embedder.as_deref_mut() {
+        Some(e) if !texts.is_empty() => match e.embed_passages(&texts) {
+            Ok(v) => Some(v),
+            Err(err) => {
+                for (idx, _) in batch.drain(..) {
+                    rep.errors.push((todo[idx].key.clone(), err.to_string()));
+                }
+                return;
+            }
+        },
+        _ => None,
+    };
+    let mut offset = 0;
+    for (idx, chunks) in batch.drain(..) {
+        let t = &todo[idx];
+        if chunks.is_empty() {
+            let _ = store.remove_file(&t.key); // nothing readable in it (any older version goes away)
+            continue;
+        }
+        let slice = vectors.as_ref().map(|v| &v[offset..offset + chunks.len()]);
+        offset += chunks.len();
+        let kind = t.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        match store.add_file(&t.key, t.mtime, t.size, &kind, &chunks, slice) {
+            Ok(()) => {
+                if t.existed {
+                    rep.updated += 1
+                } else {
+                    rep.added += 1
+                }
+            }
+            Err(e) => rep.errors.push((t.key.clone(), e.to_string())),
+        }
+    }
+}
+
+/// Read files on a few threads while the main thread embeds and stores what is ready.
+fn run_pipeline(
+    store: &mut Store,
+    mut embedder: Option<&mut (dyn Embedder + '_)>,
+    todo: &[Todo],
+    progress: &mut dyn FnMut(&str, bool),
+    cancel: Option<&AtomicBool>,
+    rep: &mut Report,
+) -> bool {
+    const BATCH_CHUNKS: usize = 24;
+    if todo.is_empty() {
+        return true;
+    }
+    let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 4);
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let (tx, rx) = std::sync::mpsc::sync_channel::<(usize, Result<Chunks, String>)>(16);
+    let mut completed = true;
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let tx = tx.clone();
+            let (next, stop) = (&next, &stop);
+            scope.spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(t) = todo.get(i) else { break };
+                    let chunks = extract(&t.path).map(|pairs| chunk_pairs(&pairs)).map_err(|e| e.to_string());
+                    if tx.send((i, chunks)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(tx);
+        let mut batch: Vec<(usize, Chunks)> = vec![];
+        let mut batch_chunks = 0;
+        let mut received = 0;
+        while received < todo.len() {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                completed = false;
+                break;
+            }
+            match rx.recv_timeout(std::time::Duration::from_millis(100)) {
+                Ok((idx, result)) => {
+                    received += 1;
+                    progress(&todo[idx].key, true);
+                    match result {
+                        Ok(chunks) => {
+                            batch_chunks += chunks.len();
+                            batch.push((idx, chunks));
+                        }
+                        Err(e) => rep.errors.push((todo[idx].key.clone(), e)),
+                    }
+                    if batch_chunks >= BATCH_CHUNKS {
+                        flush_batch(store, embedder.as_deref_mut(), todo, &mut batch, rep);
+                        batch_chunks = 0;
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        if completed {
+            flush_batch(store, embedder.as_deref_mut(), todo, &mut batch, rep);
+        }
+        stop.store(true, Ordering::Relaxed);
+        drop(rx); // unblock workers waiting to send
+    });
+    completed
+}
+
 pub fn index_paths(
     store: &mut Store,
     mut embedder: Option<&mut dyn Embedder>,
@@ -199,16 +329,33 @@ pub fn index_paths(
     }
     let known = store.all_file_states().unwrap_or_default();
     let mut seen: HashSet<String> = HashSet::new();
+    let mut todo: Vec<Todo> = Vec::new();
+    // pass 1: walk the folders and decide what has to be read again
     for p in iter_files(roots) {
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             return rep; // stopped by the user: do not prune a partial scan
         }
         let key = p.to_string_lossy().to_string();
         seen.insert(key.clone());
-        let result = process(store, embedder.as_deref_mut(), &p, &key, known.get(&key), &mut rep, progress);
-        if let Err(e) = result {
-            rep.errors.push((key, e.to_string()));
+        let md = match std::fs::metadata(&p) {
+            Ok(md) => md,
+            Err(e) => {
+                rep.errors.push((key, e.to_string()));
+                continue;
+            }
+        };
+        let old = known.get(&key);
+        let unchanged = old.is_some_and(|&(m, s)| (m - mtime_secs(&md)).abs() < 1e-3 && s == md.len() as i64);
+        if md.len() > MAX_BYTES || unchanged {
+            rep.skipped += 1;
+            progress(&key, false);
+            continue;
         }
+        todo.push(Todo { path: p, key, mtime: mtime_secs(&md), size: md.len() as i64, existed: old.is_some() });
+    }
+    // pass 2: read, embed in batches, store
+    if !run_pipeline(store, embedder.as_deref_mut(), &todo, progress, cancel, &mut rep) {
+        return rep;
     }
     if prune {
         let roots_s: Vec<String> = roots.iter().map(|r| r.to_string_lossy().to_string()).collect();

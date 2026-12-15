@@ -7,7 +7,7 @@ mod theme;
 use eframe::egui::{self, Align, CornerRadius, FontId, Key, Layout, Margin, Modifiers, RichText, Sense, Shape, Stroke, UiBuilder};
 use seekr::config::{db_path, load_folders, load_setting, model_dir, save_folders, save_setting};
 use seekr::db::{Matrix, Stats, Store};
-use seekr::embed::{E5Embedder, Embedder, download_model, model_ready};
+use seekr::embed::{Embedder, SharedEmbedder, download_model, model_ready};
 use seekr::i18n::{LANGS, format_location, lang, set_lang, t};
 use seekr::indexer::{apply_changes, index_paths, normalize};
 use seekr::update::Release;
@@ -28,7 +28,7 @@ const COLUMN_WIDTH: f32 = 760.0;
 enum Msg {
     Status(String),
     WorkerDone,
-    Warmed { embedder: Option<Box<E5Embedder>>, matrix: Option<Matrix> },
+    Warmed { semantic: bool, matrix: Option<Matrix> },
     /// the folder watcher updated the index (number of changes)
     Refreshed(usize),
     Update(Release),
@@ -52,7 +52,9 @@ struct Welcome {
 
 struct App {
     store: Option<Store>,
-    embedder: Option<Box<E5Embedder>>,
+    /// the model is loaded and queries can use semantic search
+    semantic: bool,
+    shared: SharedEmbedder,
     folders: Vec<String>,
     query: String,
     changed_at: Option<Instant>,
@@ -156,15 +158,13 @@ fn column<R>(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
 
 /// Keeps the index fresh: re-reads files that change in the indexed folders.
 fn spawn_watcher(tx: Sender<Msg>, ctx: egui::Context) -> FolderWatcher {
-    let mut embedder: Option<E5Embedder> = None; // the watcher thread has its own model session
     FolderWatcher::spawn(Duration::from_millis(1500), move |batch| {
-        let dir = model_dir();
-        if embedder.is_none() && model_ready(&dir) {
-            embedder = E5Embedder::new(&dir, None).ok();
-        }
+        let mut shared = SharedEmbedder::global(); // one model session for the whole app
+        let use_model = shared.model_files_present();
         let Ok(mut store) = Store::open(db_path()) else { return };
         let roots: Vec<PathBuf> = load_folders().iter().map(|f| normalize(Path::new(f))).collect();
-        let rep = apply_changes(&mut store, embedder.as_mut().map(|e| e as &mut dyn Embedder), &roots, &batch, &mut |_, _| {});
+        let emb: Option<&mut dyn Embedder> = if use_model { Some(&mut shared) } else { None };
+        let rep = apply_changes(&mut store, emb, &roots, &batch, &mut |_, _| {});
         for (path, err) in rep.errors.iter().take(10) {
             seekr::log::error(&format!("watch: {path}: {err}"));
         }
@@ -222,10 +222,11 @@ impl App {
         let (tx, rx) = channel();
         let tx_for_watcher = tx.clone();
         let store = Store::open(db_path()).ok();
-        let stats = store.as_ref().and_then(|s| s.stats().ok()).unwrap_or_default();
+        let stats = store.as_ref().and_then(|s| s.quick_stats().ok()).unwrap_or_default();
         let mut app = App {
             store,
-            embedder: None,
+            semantic: false,
+            shared: SharedEmbedder::global(),
             folders: load_folders(),
             query: String::new(),
             changed_at: None,
@@ -316,19 +317,14 @@ impl App {
 
     /// Load the ONNX model and the vector matrix off the UI thread so the window opens instantly.
     fn start_warmup(&mut self, ctx: &egui::Context) {
-        let (tx, ctx, have) = (self.tx.clone(), ctx.clone(), self.embedder.is_some());
+        let (tx, ctx, shared) = (self.tx.clone(), ctx.clone(), self.shared.clone());
         std::thread::spawn(move || {
-            let dir = model_dir();
-            let embedder = if !have && model_ready(&dir) {
-                E5Embedder::new(&dir, None).ok().map(|mut e| {
-                    let _ = e.embed_query("warm up");
-                    Box::new(e)
-                })
-            } else {
-                None
+            let semantic = shared.model_files_present() && {
+                let mut s = shared.clone();
+                s.embed_query("warm up").is_ok() // the first call loads the model; later calls are instant
             };
             let matrix = Store::read_matrix(&db_path().to_string_lossy()).ok();
-            let _ = tx.send(Msg::Warmed { embedder, matrix });
+            let _ = tx.send(Msg::Warmed { semantic, matrix });
             ctx.request_repaint();
         });
     }
@@ -345,7 +341,8 @@ impl App {
             return;
         }
         let Some(store) = self.store.as_mut() else { return };
-        match search(store, self.embedder.as_deref_mut().map(|e| e as &mut dyn Embedder), &q, 30) {
+        let emb: Option<&mut dyn Embedder> = if self.semantic { Some(&mut self.shared) } else { None };
+        match search(store, emb, &q, 30) {
             Ok(h) => {
                 self.status = t("ui.results", &[("n", &h.len().to_string())]);
                 self.hits = h;
@@ -395,7 +392,7 @@ impl App {
                 let roots: Vec<PathBuf> = job.index.iter().map(|f| normalize(Path::new(f))).collect();
                 match Store::open(db_path()) {
                     Ok(mut store) => {
-                        let mut emb = if model_ready(&dir) { E5Embedder::new(&dir, None).ok() } else { None };
+                        let mut emb = { let s = SharedEmbedder::global(); s.model_files_present().then_some(s) };
                         say(t("ui.scanning", &[]));
                         let (mut checked, mut indexed) = (0usize, 0usize);
                         let mut last_update = Instant::now() - Duration::from_secs(1);
@@ -468,7 +465,7 @@ impl App {
                 Msg::Status(s) => self.status = s,
                 Msg::Refreshed(n) => {
                     self.store = Store::open(db_path()).ok();
-                    self.stats = self.store.as_ref().and_then(|s| s.stats().ok()).unwrap_or_default();
+                    self.stats = self.store.as_ref().and_then(|s| s.quick_stats().ok()).unwrap_or_default();
                     self.start_warmup(ctx);
                     self.status = t("ui.watching", &[("n", &n.to_string())]);
                     if !self.query.trim().is_empty() {
@@ -480,18 +477,18 @@ impl App {
                     self.busy = false;
                     self.watcher.pause(false);
                     self.store = Store::open(db_path()).ok();
-                    self.stats = self.store.as_ref().and_then(|s| s.stats().ok()).unwrap_or_default();
+                    self.stats = self.store.as_ref().and_then(|s| s.quick_stats().ok()).unwrap_or_default();
                     self.start_warmup(ctx); // reload the matrix (and the model if it was just downloaded)
                     if !self.query.trim().is_empty() {
                         self.run_search();
                     }
                 }
-                Msg::Warmed { embedder, matrix } => {
+                Msg::Warmed { semantic, matrix } => {
                     if let (Some(m), Some(store)) = (matrix, self.store.as_mut()) {
                         store.set_matrix(m);
                     }
-                    if let Some(e) = embedder {
-                        self.embedder = Some(e);
+                    if semantic && !self.semantic {
+                        self.semantic = true;
                         if !self.query.trim().is_empty() {
                             self.run_search(); // semantic search is available now
                         }
@@ -602,7 +599,7 @@ impl App {
                     if ui.add_enabled(!self.busy && !self.folders.is_empty(), egui::Button::new(t("ui.reindex", &[]))).clicked() {
                         reindex = true;
                     }
-                    if self.embedder.is_none() && !model_ready(&model_dir()) {
+                    if !self.semantic && !model_ready(&model_dir()) {
                         let b = ui.add_enabled(!self.busy, egui::Button::new(t("ui.download_model", &[])));
                         if b.on_hover_text(t("ui.model_missing_tip", &[])).clicked() {
                             get_model = true;
@@ -889,7 +886,7 @@ impl App {
             } else {
                 ui.label(small(t("ui.footer.files", &[("n", &self.stats.files.to_string())])));
                 ui.add_space(14.0);
-                let mode = if self.embedder.is_some() { t("ui.footer.semantic_on", &[]) } else { t("ui.footer.semantic_off", &[]) };
+                let mode = if self.semantic { t("ui.footer.semantic_on", &[]) } else { t("ui.footer.semantic_off", &[]) };
                 ui.label(small(mode));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if let Some(r) = &self.update {

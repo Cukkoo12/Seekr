@@ -3,16 +3,17 @@
 use clap::{Arg, ArgAction, Command};
 use crate::config::{db_path, model_dir};
 use crate::db::Store;
-use crate::embed::{E5Embedder, Embedder, download_model, model_ready};
+use crate::embed::{Embedder, SharedEmbedder, download_model};
 use crate::i18n::{format_location, format_via, set_lang, t};
 use crate::indexer::{index_paths, normalize};
 use crate::search::search;
 use std::io::Write;
 use std::path::PathBuf;
 
-fn load_embedder() -> Option<E5Embedder> {
-    let dir = model_dir();
-    if model_ready(&dir) { E5Embedder::new(&dir, None).ok() } else { None }
+/// The shared model, loaded only if something actually needs an embedding.
+fn load_embedder() -> Option<SharedEmbedder> {
+    let shared = SharedEmbedder::global();
+    shared.model_files_present().then_some(shared)
 }
 
 /// Run the CLI with `args` (including the program name). Returns the process exit code.

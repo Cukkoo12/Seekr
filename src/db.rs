@@ -198,6 +198,12 @@ impl Store {
         Ok(())
     }
 
+    /// Only the file count: `COUNT(*)` over millions of chunks and vectors is slow on big indexes,
+    /// and the window only shows the number of files.
+    pub fn quick_stats(&self) -> Result<Stats> {
+        Ok(Stats { files: self.con.query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))?, chunks: 0, vectors: 0 })
+    }
+
     pub fn stats(&self) -> Result<Stats> {
         let q = |sql: &str| self.con.query_row(sql, [], |r| r.get::<_, i64>(0));
         Ok(Stats {
