@@ -1,27 +1,43 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! Seekr desktop interface (egui).
 
-use eframe::egui;
+#[path = "../gui/theme.rs"]
+mod theme;
+
+use eframe::egui::{self, Align, CornerRadius, FontId, Key, Layout, Margin, Modifiers, RichText, Sense, Shape, Stroke, UiBuilder};
 use seekr::config::{db_path, load_folders, load_setting, model_dir, save_folders, save_setting};
 use seekr::db::{Matrix, Stats, Store};
 use seekr::embed::{E5Embedder, Embedder, download_model, model_ready};
-use seekr::i18n::{LANGS, format_location, format_via, lang, set_lang, t};
+use seekr::i18n::{LANGS, format_location, lang, set_lang, t};
 use seekr::indexer::{index_paths, normalize};
 use seekr::search::{Hit, search};
 use seekr::textutil::highlight_spans;
 use serde_json::json;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
+use theme::{Palette, pal, reading_family, strong_family};
 
 const ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
+const COLUMN_WIDTH: f32 = 760.0;
 
 enum Msg {
     Status(String),
     WorkerDone,
     Warmed { embedder: Option<Box<E5Embedder>>, matrix: Option<Matrix> },
+}
+
+/// What the background worker should do.
+#[derive(Default, Clone)]
+struct Job {
+    /// folders to (re)index
+    index: Vec<String>,
+    /// folders to drop from the index
+    remove: Vec<String>,
+    /// fetch the semantic model first if it is missing
+    download: bool,
 }
 
 struct Welcome {
@@ -37,10 +53,13 @@ struct App {
     changed_at: Option<Instant>,
     hits: Vec<Hit>,
     searched_query: String,
+    selected: usize,
+    scroll_to_selected: bool,
     status: String,
     stats: Stats,
     busy: bool,
     welcome: Option<Welcome>,
+    sheet_open: bool,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     frames: u32,
@@ -74,35 +93,85 @@ fn load_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     Some(ctx.load_texture("logo", img, egui::TextureOptions::LINEAR))
 }
 
-fn install_fonts(ctx: &egui::Context) {
-    // Segoe UI ships with Windows and covers Turkish letters; egui's default fonts remain as fallback.
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
-        let mut fonts = egui::FontDefinitions::default();
-        fonts.font_data.insert("segoe".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
-        fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "segoe".into());
-        ctx.set_fonts(fonts);
+/// `C:\Users\me\Documents\Reports\2026\a.pdf` -> `…\Reports\2026` when the folder path is long.
+fn short_dir(path: &str) -> String {
+    let parent = Path::new(path).parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+    if parent.chars().count() <= 52 {
+        return parent;
     }
+    let parts: Vec<&str> = parent.split(['\\', '/']).filter(|s| !s.is_empty()).collect();
+    let tail = parts[parts.len().saturating_sub(3)..].join("\\");
+    format!("…\\{tail}")
+}
+
+fn show_in_folder(path: &str) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(dir) = Path::new(path).parent() {
+            let _ = open::that(dir);
+        }
+    }
+}
+
+/// A passage with the query words marked.
+fn passage(text: &str, query: &str, p: &Palette) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let font = FontId::new(16.0, reading_family());
+    let normal = egui::TextFormat { font_id: font, color: p.ink, line_height: Some(25.0), ..Default::default() };
+    let mark = egui::TextFormat { background: p.mark, ..normal.clone() };
+    let mut last = 0;
+    for (s, e) in highlight_spans(text, query) {
+        job.append(&text[last..s], 0.0, normal.clone());
+        job.append(&text[s..e], 0.0, mark.clone());
+        last = e;
+    }
+    job.append(&text[last..], 0.0, normal);
+    job
+}
+
+/// Run `f` inside a centered, readable column.
+fn column<R>(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let avail = ui.available_width();
+    let pad = ((avail - COLUMN_WIDTH) / 2.0).max(28.0);
+    egui::Frame::NONE.inner_margin(Margin::symmetric(pad as i8, 0)).show(ui, f).inner
+}
+
+fn primary_button(text: &str, p: &Palette) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(text.to_string()).color(egui::Color32::WHITE).font(FontId::new(14.0, strong_family())))
+        .fill(p.accent)
+        .stroke(Stroke::NONE)
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> App {
-        install_fonts(&cc.egui_ctx);
+        theme::install(&cc.egui_ctx);
+        match std::env::var("SEEKR_THEME").as_deref() {
+            Ok("light") => cc.egui_ctx.set_theme(egui::ThemePreference::Light),
+            Ok("dark") => cc.egui_ctx.set_theme(egui::ThemePreference::Dark),
+            _ => {}
+        }
         let (tx, rx) = channel();
         let store = Store::open(db_path()).ok();
         let stats = store.as_ref().and_then(|s| s.stats().ok()).unwrap_or_default();
-        let folders = load_folders();
         let mut app = App {
             store,
             embedder: None,
-            folders,
+            folders: load_folders(),
             query: String::new(),
             changed_at: None,
             hits: vec![],
             searched_query: String::new(),
+            selected: 0,
+            scroll_to_selected: false,
             status: String::new(),
             stats,
             busy: false,
             welcome: None,
+            sheet_open: false,
             tx,
             rx,
             frames: 0,
@@ -115,7 +184,8 @@ impl App {
         }
         app.start_warmup(&cc.egui_ctx);
         if std::env::var_os("SEEKR_AUTOINDEX").is_some() && !app.folders.is_empty() {
-            app.start_worker(&cc.egui_ctx, app.folders.clone()); // used for documentation screenshots/tests
+            let job = Job { index: app.folders.clone(), download: true, ..Default::default() };
+            app.start_job(&cc.egui_ctx, job); // used for documentation screenshots/tests
         }
         if app.folders.is_empty() && !load_setting("welcome_done").and_then(|v| v.as_bool()).unwrap_or(false) {
             app.welcome = Some(Welcome { items: suggested_folders() });
@@ -149,14 +219,9 @@ impl App {
     fn run_search(&mut self) {
         self.searched_query = self.query.clone();
         self.hits.clear();
+        self.selected = 0;
         let q = self.query.trim().to_string();
-        if self.index_is_empty() {
-            if !q.is_empty() {
-                self.status = t("ui.no_folders_status", &[]);
-            }
-            return;
-        }
-        if q.is_empty() {
+        if q.is_empty() || self.index_is_empty() {
             return;
         }
         let Some(store) = self.store.as_mut() else { return };
@@ -169,7 +234,7 @@ impl App {
         }
     }
 
-    fn start_worker(&mut self, ctx: &egui::Context, folders: Vec<String>) {
+    fn start_job(&mut self, ctx: &egui::Context, job: Job) {
         if self.busy {
             return;
         }
@@ -182,9 +247,17 @@ impl App {
                 let _ = tx.send(Msg::Status(m));
                 ctx.request_repaint();
             };
+            if !job.remove.is_empty() {
+                if let Ok(mut store) = Store::open(db_path()) {
+                    for f in &job.remove {
+                        let _ = store.remove_under(&normalize(Path::new(f)).to_string_lossy());
+                    }
+                    say(t("ui.removed", &[]));
+                }
+            }
             let dir = model_dir();
             let mut download_failed = false;
-            if !model_ready(&dir) {
+            if job.download && !model_ready(&dir) {
                 say(t("ui.model_download", &[]));
                 let r = download_model(&dir, &mut |name, done, total| {
                     say(t(
@@ -197,8 +270,8 @@ impl App {
                     say(t("ui.model_failed", &[("err", &e.to_string())]));
                 }
             }
-            if !folders.is_empty() {
-                let roots: Vec<PathBuf> = folders.iter().map(|f| normalize(std::path::Path::new(f))).collect();
+            if !job.index.is_empty() {
+                let roots: Vec<PathBuf> = job.index.iter().map(|f| normalize(Path::new(f))).collect();
                 match Store::open(db_path()) {
                     Ok(mut store) => {
                         let mut emb = if model_ready(&dir) { E5Embedder::new(&dir, None).ok() } else { None };
@@ -215,7 +288,7 @@ impl App {
                                 // update the status ~10 times a second, not for every file
                                 if indexing || last_update.elapsed() >= Duration::from_millis(100) {
                                     last_update = Instant::now();
-                                    let name = std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                    let name = Path::new(f).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                                     say(t(
                                         "ui.progress",
                                         &[("checked", &checked.to_string()), ("indexed", &indexed.to_string()), ("name", &name)],
@@ -241,7 +314,7 @@ impl App {
                     }
                     Err(e) => say(t("ui.error", &[("err", &e.to_string())])),
                 }
-            } else if model_ready(&dir) {
+            } else if job.remove.is_empty() && model_ready(&dir) {
                 say(t("ui.model_ready", &[]));
             }
             let _ = tx.send(Msg::WorkerDone);
@@ -253,9 +326,9 @@ impl App {
         if let Some(dir) = rfd::FileDialog::new().set_title(t("ui.pick_folder", &[])).pick_folder() {
             let d = dir.to_string_lossy().to_string();
             if !self.folders.contains(&d) {
-                self.folders.push(d);
+                self.folders.push(d.clone());
                 save_folders(&self.folders);
-                self.start_worker(ctx, self.folders.clone());
+                self.start_job(ctx, Job { index: vec![d], download: true, ..Default::default() });
             }
         }
     }
@@ -269,6 +342,9 @@ impl App {
                     self.store = Store::open(db_path()).ok();
                     self.stats = self.store.as_ref().and_then(|s| s.stats().ok()).unwrap_or_default();
                     self.start_warmup(ctx); // reload the matrix (and the model if it was just downloaded)
+                    if !self.query.trim().is_empty() {
+                        self.run_search();
+                    }
                 }
                 Msg::Warmed { embedder, matrix } => {
                     if let (Some(m), Some(store)) = (matrix, self.store.as_mut()) {
@@ -285,31 +361,34 @@ impl App {
         }
     }
 
+    // ---- first run -----------------------------------------------------------------------------
     fn welcome_ui(&mut self, ctx: &egui::Context) {
+        let p = pal(ctx);
         let mut action: Option<bool> = None; // Some(true)=start, Some(false)=skip
         let mut pick_other = false;
         if let Some(w) = self.welcome.as_mut() {
-            egui::Window::new(t("ui.welcome.title", &[]))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            egui::Modal::new(egui::Id::new("welcome-modal"))
+                .frame(theme::sheet_frame(ctx))
+                .backdrop_color(egui::Color32::from_black_alpha(90))
                 .show(ctx, |ui| {
-                    ui.set_max_width(480.0);
-                    ui.label(t("ui.welcome.text", &[]));
-                    ui.add_space(8.0);
+                    ui.set_width(460.0);
+                    ui.label(RichText::new(t("ui.welcome.title", &[])).font(FontId::new(22.0, strong_family())));
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(t("ui.welcome.text", &[])).color(p.ink2));
+                    ui.add_space(14.0);
                     for (label, path, checked) in w.items.iter_mut() {
-                        ui.checkbox(checked, format!("{label}  —  {path}"));
+                        ui.checkbox(checked, label.as_str()).on_hover_text(path.as_str());
                     }
-                    ui.add_space(4.0);
-                    if ui.button(t("ui.welcome.other", &[])).clicked() {
+                    ui.add_space(6.0);
+                    if ui.add(egui::Button::new(t("ui.welcome.other", &[])).frame(false)).clicked() {
                         pick_other = true;
                     }
-                    ui.add_space(8.0);
+                    ui.add_space(16.0);
                     ui.horizontal(|ui| {
-                        if ui.button(t("ui.welcome.start", &[])).clicked() {
+                        if ui.add(primary_button(&t("ui.welcome.start", &[]), &p)).clicked() {
                             action = Some(true);
                         }
-                        if ui.button(t("ui.welcome.skip", &[])).clicked() {
+                        if ui.add(egui::Button::new(t("ui.welcome.skip", &[])).frame(false)).clicked() {
                             action = Some(false);
                         }
                     });
@@ -331,46 +410,336 @@ impl App {
                 .unwrap_or_default();
             save_setting("welcome_done", json!(true));
             if start && !chosen.is_empty() {
-                for f in chosen {
-                    if !self.folders.contains(&f) {
-                        self.folders.push(f);
+                for f in &chosen {
+                    if !self.folders.contains(f) {
+                        self.folders.push(f.clone());
                     }
                 }
                 save_folders(&self.folders);
-                self.start_worker(ctx, self.folders.clone());
+                self.start_job(ctx, Job { index: self.folders.clone(), download: true, ..Default::default() });
             }
         }
     }
-}
 
-fn highlighted(text: &str, query: &str, size: f32, visuals: &egui::Visuals) -> egui::text::LayoutJob {
-    let mut job = egui::text::LayoutJob::default();
-    let font = egui::FontId::proportional(size);
-    let normal = egui::TextFormat { font_id: font.clone(), color: visuals.text_color(), ..Default::default() };
-    let mark = egui::TextFormat {
-        font_id: font,
-        color: egui::Color32::BLACK,
-        background: egui::Color32::from_rgb(255, 227, 138),
-        ..Default::default()
-    };
-    let mut last = 0;
-    for (s, e) in highlight_spans(text, query) {
-        job.append(&text[last..s], 0.0, normal.clone());
-        job.append(&text[s..e], 0.0, mark.clone());
-        last = e;
+    // ---- folders sheet -------------------------------------------------------------------------
+    fn sheet_ui(&mut self, ctx: &egui::Context) {
+        if !self.sheet_open || self.welcome.is_some() {
+            return;
+        }
+        let p = pal(ctx);
+        let mut close = false;
+        let mut remove: Option<String> = None;
+        let (mut add, mut reindex, mut get_model) = (false, false, false);
+        egui::Modal::new(egui::Id::new("folders-modal"))
+            .frame(theme::sheet_frame(ctx))
+            .backdrop_color(egui::Color32::from_black_alpha(90))
+            .show(ctx, |ui| {
+                ui.set_width(500.0);
+                ui.label(RichText::new(t("ui.folders", &[])).font(FontId::new(22.0, strong_family())));
+                ui.add_space(12.0);
+                if self.folders.is_empty() {
+                    ui.label(RichText::new(t("ui.no_folders_hint", &[])).color(p.ink2));
+                }
+                egui::ScrollArea::vertical().max_height(220.0).auto_shrink([true, true]).show(ui, |ui| {
+                    for f in &self.folders {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Label::new(RichText::new(f).color(p.ink)).truncate());
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let btn = egui::Button::new(RichText::new(t("ui.remove", &[])).color(p.ink2)).frame(false);
+                                if ui.add_enabled(!self.busy, btn).clicked() {
+                                    remove = Some(f.clone());
+                                }
+                            });
+                        });
+                    }
+                });
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!self.busy, primary_button(&t("ui.add_folder", &[]), &p)).clicked() {
+                        add = true;
+                    }
+                    if ui.add_enabled(!self.busy && !self.folders.is_empty(), egui::Button::new(t("ui.reindex", &[]))).clicked() {
+                        reindex = true;
+                    }
+                    if self.embedder.is_none() && !model_ready(&model_dir()) {
+                        let b = ui.add_enabled(!self.busy, egui::Button::new(t("ui.download_model", &[])));
+                        if b.on_hover_text(t("ui.model_missing_tip", &[])).clicked() {
+                            get_model = true;
+                        }
+                    }
+                });
+                ui.add_space(18.0);
+                ui.separator();
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(t("ui.language", &[])).color(p.ink2));
+                    ui.add_space(6.0);
+                    for (code, name) in LANGS {
+                        let active = lang() == code;
+                        let text = RichText::new(name).color(if active { p.accent } else { p.ink2 });
+                        let text = if active { text.font(FontId::new(14.5, strong_family())) } else { text };
+                        if ui.add(egui::Button::new(text).frame(false)).clicked() && !active {
+                            set_lang(code);
+                            save_setting("lang", json!(code));
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add(egui::Button::new(t("ui.close", &[])).frame(false)).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        if ctx.input(|i| i.key_pressed(Key::Escape)) || close {
+            self.sheet_open = false;
+        }
+        if add {
+            self.add_folder(ctx);
+        }
+        if reindex {
+            self.start_job(ctx, Job { index: self.folders.clone(), download: true, ..Default::default() });
+        }
+        if get_model {
+            self.start_job(ctx, Job { download: true, ..Default::default() });
+        }
+        if let Some(f) = remove {
+            self.folders.retain(|x| *x != f);
+            save_folders(&self.folders);
+            self.start_job(ctx, Job { remove: vec![f], ..Default::default() });
+        }
     }
-    job.append(&text[last..], 0.0, normal);
-    job.wrap.max_width = f32::INFINITY;
-    job
+
+    // ---- main window ---------------------------------------------------------------------------
+    fn header(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        ui.add_space(26.0);
+        ui.horizontal(|ui| {
+            if let Some(logo) = &self.logo {
+                ui.add(egui::Image::new((logo.id(), egui::vec2(26.0, 26.0))));
+                ui.add_space(8.0);
+            }
+            let button_w = 104.0;
+            let field_w = (ui.available_width() - button_w - ui.spacing().item_spacing.x).max(120.0);
+            let edit = egui::TextEdit::singleline(&mut self.query)
+                .frame(egui::Frame::NONE)
+                .font(FontId::new(24.0, egui::FontFamily::Proportional))
+                .hint_text(RichText::new(t("ui.placeholder", &[])).color(p.ink3))
+                .desired_width(field_w)
+                .margin(Margin::symmetric(0, 10));
+            let resp = ui.add(edit);
+            let line_color = if resp.has_focus() { p.accent } else { p.rule };
+            let y = resp.rect.bottom();
+            ui.painter().hline(resp.rect.x_range(), y, Stroke::new(if resp.has_focus() { 2.0 } else { 1.0 }, line_color));
+            if resp.changed() {
+                self.changed_at = Some(Instant::now());
+            }
+            if self.welcome.is_none() && !self.sheet_open && ui.memory(|m| m.focused().is_none()) {
+                resp.request_focus();
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.add(egui::Button::new(RichText::new(t("ui.folders", &[])).color(p.ink2)).frame(false)).clicked() {
+                    self.sheet_open = true;
+                }
+            });
+        });
+        // the one moving element: a thin line that runs while Seekr is indexing
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 2.0), Sense::hover());
+        if self.busy {
+            let time = ui.input(|i| i.time) as f32;
+            let w = rect.width();
+            let seg = w * 0.22;
+            let x0 = rect.left() + ((time * 0.55) % 1.0) * (w + seg) - seg;
+            let seg_rect = egui::Rect::from_min_max(
+                egui::pos2(x0.max(rect.left()), rect.top()),
+                egui::pos2((x0 + seg).min(rect.right()), rect.bottom()),
+            );
+            ui.painter().rect_filled(rect, 0.0, p.rule);
+            if seg_rect.width() > 0.0 {
+                ui.painter().rect_filled(seg_rect, 0.0, p.accent);
+            }
+            ui.ctx().request_repaint();
+        }
+        ui.add_space(8.0);
+    }
+
+    fn empty_state(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
+        let hint = |ui: &mut egui::Ui, title: String, body: String| {
+            ui.add_space(70.0);
+            ui.label(RichText::new(title).font(FontId::new(22.0, strong_family())).color(p.ink));
+            ui.add_space(6.0);
+            ui.label(RichText::new(body).color(p.ink2));
+        };
+        if self.index_is_empty() {
+            hint(ui, t("ui.empty.title", &[]), t("ui.empty.body", &[]));
+            ui.add_space(18.0);
+            if ui.add_enabled(!self.busy, primary_button(&t("ui.add_folder", &[]), p)).clicked() {
+                self.add_folder(ctx);
+            }
+        } else if self.query.trim().is_empty() {
+            hint(ui, t("ui.idle.hint", &[]), t("ui.idle.hint2", &[]));
+        } else if self.hits.is_empty() && !self.busy && self.query == self.searched_query {
+            hint(ui, t("ui.noresults", &[("q", self.query.trim())]), t("ui.noresults.tip", &[]));
+        }
+    }
+
+    fn results(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
+        if self.hits.is_empty() {
+            self.empty_state(ui, ctx, p);
+            return;
+        }
+        let q = self.searched_query.clone();
+        let mut open: Option<String> = None;
+        let mut reveal: Option<String> = None;
+        let mut hovered_row: Option<usize> = None;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for i in 0..self.hits.len() {
+                let h = &self.hits[i];
+                let bg = ui.painter().add(Shape::Noop);
+                let row = ui.scope_builder(UiBuilder::new().sense(Sense::click()), |ui| {
+                    egui::Frame::NONE.inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(egui::Label::new(passage(&h.snippet, &q, p)).selectable(false));
+                        ui.add_space(5.0);
+                        ui.horizontal(|ui| {
+                            let name = Path::new(&h.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                            ui.label(RichText::new(name).font(FontId::new(13.5, strong_family())).color(p.ink));
+                            if !h.location.is_empty() {
+                                ui.add_space(8.0);
+                                ui.label(RichText::new(format_location(&h.location)).size(12.5).color(p.ink2));
+                            }
+                            ui.add_space(8.0);
+                            ui.add(egui::Label::new(RichText::new(short_dir(&h.path)).size(12.0).color(p.ink3)).truncate());
+                        });
+                    });
+                });
+                let resp = row.response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                let selected = i == self.selected;
+                if resp.hovered() {
+                    hovered_row = Some(i);
+                }
+                if resp.hovered() || selected {
+                    ui.painter().set(bg, Shape::rect_filled(resp.rect, CornerRadius::same(8), p.hover));
+                    if selected {
+                        let bar = egui::Rect::from_min_size(
+                            resp.rect.left_top() + egui::vec2(0.0, 10.0),
+                            egui::vec2(2.5, resp.rect.height() - 20.0),
+                        );
+                        ui.painter().rect_filled(bar, 1.0, p.accent);
+                    }
+                }
+                if selected && self.scroll_to_selected {
+                    resp.scroll_to_me(None);
+                }
+                if resp.clicked() {
+                    open = Some(h.path.clone());
+                }
+                resp.context_menu(|ui| {
+                    if ui.button(t("ui.open", &[])).clicked() {
+                        open = Some(h.path.clone());
+                        ui.close();
+                    }
+                    if ui.button(t("ui.show_in_folder", &[])).clicked() {
+                        reveal = Some(h.path.clone());
+                        ui.close();
+                    }
+                    if ui.button(t("ui.copy_path", &[])).clicked() {
+                        ctx.copy_text(h.path.clone());
+                        ui.close();
+                    }
+                });
+            }
+        });
+        self.scroll_to_selected = false;
+        if let Some(i) = hovered_row {
+            if ctx.input(|inp| inp.pointer.delta() != egui::Vec2::ZERO) {
+                self.selected = i; // the mouse moved: it takes over the selection
+            }
+        }
+        if let Some(path) = open {
+            let _ = open::that(path);
+        }
+        if let Some(path) = reveal {
+            show_in_folder(&path);
+        }
+    }
+
+    fn footer(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let r = ui.max_rect();
+        ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, p.rule));
+        ui.add_space(9.0);
+        ui.horizontal(|ui| {
+            let small = |s: String| RichText::new(s).size(12.0).color(p.ink3);
+            if self.busy {
+                ui.add(egui::Label::new(RichText::new(&self.status).size(12.0).color(p.ink2)).truncate());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let stopping = self.cancel.load(Ordering::Relaxed);
+                    let stop = egui::Button::new(RichText::new(t("ui.stop", &[])).size(12.5).color(p.accent)).frame(false);
+                    if ui.add_enabled(!stopping, stop).clicked() {
+                        self.cancel.store(true, Ordering::Relaxed);
+                        self.status = t("ui.stopping", &[]);
+                    }
+                });
+            } else {
+                ui.label(small(t("ui.footer.files", &[("n", &self.stats.files.to_string())])));
+                ui.add_space(14.0);
+                let mode = if self.embedder.is_some() { t("ui.footer.semantic_on", &[]) } else { t("ui.footer.semantic_off", &[]) };
+                ui.label(small(mode));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add(egui::Label::new(small(self.status.clone())).truncate());
+                });
+            }
+        });
+        ui.add_space(9.0);
+    }
+
+    fn keys(&mut self, ctx: &egui::Context) {
+        if self.welcome.is_some() || self.sheet_open {
+            return;
+        }
+        if self.hits.is_empty() {
+            if ctx.input(|i| i.key_pressed(Key::Escape)) && !self.query.is_empty() {
+                self.query.clear();
+                self.run_search();
+            }
+            return;
+        }
+        let (down, up, enter, esc) = ctx.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::NONE, Key::ArrowDown),
+                i.consume_key(Modifiers::NONE, Key::ArrowUp),
+                i.consume_key(Modifiers::NONE, Key::Enter),
+                i.consume_key(Modifiers::NONE, Key::Escape),
+            )
+        });
+        let last = self.hits.len() - 1;
+        if down {
+            self.selected = (self.selected + 1).min(last);
+            self.scroll_to_selected = true;
+        }
+        if up {
+            self.selected = self.selected.saturating_sub(1);
+            self.scroll_to_selected = true;
+        }
+        if enter {
+            let _ = open::that(&self.hits[self.selected.min(last)].path);
+        }
+        if esc {
+            self.query.clear();
+            self.run_search();
+        }
+    }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let p = pal(&ctx);
         self.frames += 1;
         // SEEKR_SCREENSHOT=<png>: render a few frames, save the window as a PNG and exit (docs/tests)
         if let Some(path) = std::env::var_os("SEEKR_SCREENSHOT") {
-            if self.frames == 40 {
+            if self.frames == 10 && std::env::var_os("SEEKR_OPEN_SHEET").is_some() {
+                self.sheet_open = true;
+            }
+            if self.frames == 60 {
                 ctx.request_screenshot(move |img| {
                     let [w, h] = img.size();
                     let rgba: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
@@ -383,6 +752,7 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
         self.drain_messages(&ctx);
+        self.keys(&ctx);
         if let Some(at) = self.changed_at {
             if at.elapsed() >= Duration::from_millis(100) {
                 self.changed_at = None;
@@ -394,116 +764,16 @@ impl eframe::App for App {
             }
         }
 
-        egui::Panel::top("menu").show_inside(ui, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                if let Some(logo) = &self.logo {
-                    ui.add(egui::Image::new((logo.id(), egui::vec2(18.0, 18.0))));
-                }
-                ui.menu_button(t("ui.language", &[]), |ui| {
-                    for (code, name) in LANGS {
-                        if ui.radio(lang() == code, name).clicked() {
-                            set_lang(code);
-                            save_setting("lang", json!(code));
-                            self.run_search();
-                            ui.close();
-                        }
-                    }
-                });
+        egui::Panel::bottom("footer").show_separator_line(false).frame(egui::Frame::NONE.fill(p.bg)).show_inside(ui, |ui| {
+            column(ui, |ui| self.footer(ui, &p));
+        });
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(p.bg)).show_inside(ui, |ui| {
+            column(ui, |ui| {
+                self.header(ui, &p);
+                self.results(ui, &ctx, &p);
             });
         });
-
-        egui::Panel::bottom("bottom").show_inside(ui, |ui| {
-            ui.add_space(4.0);
-            if self.busy {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(&self.status);
-                    let stopping = self.cancel.load(Ordering::Relaxed);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add_enabled(!stopping, egui::Button::new(t("ui.stop", &[]))).clicked() {
-                            self.cancel.store(true, Ordering::Relaxed);
-                            self.status = t("ui.stopping", &[]);
-                        }
-                    });
-                });
-                ui.separator();
-            }
-            ui.horizontal(|ui| {
-                let mode = if self.embedder.is_some() { t("ui.mode.hybrid", &[]) } else { t("ui.mode.keyword", &[]) };
-                ui.label(t(
-                    "ui.summary",
-                    &[
-                        ("folders", &self.folders.len().to_string()),
-                        ("files", &self.stats.files.to_string()),
-                        ("chunks", &self.stats.chunks.to_string()),
-                        ("mode", &mode),
-                    ],
-                ));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let idle = !self.busy;
-                    if ui.add_enabled(idle && !self.folders.is_empty(), egui::Button::new(t("ui.reindex", &[]))).clicked() {
-                        self.start_worker(&ctx, self.folders.clone());
-                    }
-                    if ui.add_enabled(idle, egui::Button::new(t("ui.add_folder", &[]))).clicked() {
-                        self.add_folder(&ctx);
-                    }
-                    if self.embedder.is_none() && !model_ready(&model_dir()) {
-                        let b = ui.add_enabled(idle, egui::Button::new(t("ui.download_model", &[])));
-                        if b.on_hover_text(t("ui.model_missing_tip", &[])).clicked() {
-                            self.start_worker(&ctx, vec![]);
-                        }
-                    }
-                });
-            });
-            if !self.busy {
-                ui.label(egui::RichText::new(&self.status).weak());
-            }
-            ui.add_space(2.0);
-        });
-
-        egui::CentralPanel::default().show_inside(ui, |ui| {
-            let edit = egui::TextEdit::singleline(&mut self.query)
-                .hint_text(t("ui.placeholder", &[]))
-                .font(egui::FontId::proportional(18.0))
-                .desired_width(f32::INFINITY)
-                .margin(egui::Margin::symmetric(8, 8));
-            let resp = ui.add(edit);
-            if resp.changed() {
-                self.changed_at = Some(Instant::now());
-            }
-            if self.welcome.is_none() && !resp.has_focus() && self.query.is_empty() {
-                resp.request_focus();
-            }
-            ui.add_space(6.0);
-            if self.index_is_empty() && self.hits.is_empty() {
-                ui.label(egui::RichText::new(t("ui.no_folders_hint", &[])).size(15.0));
-                return;
-            }
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                let q = self.searched_query.clone();
-                let visuals = ui.visuals().clone();
-                let mut open_path: Option<String> = None;
-                for h in &self.hits {
-                    let name = std::path::Path::new(&h.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    ui.horizontal(|ui| {
-                        if ui.link(egui::RichText::new(&name).strong()).clicked() {
-                            open_path = Some(h.path.clone());
-                        }
-                        if !h.location.is_empty() {
-                            ui.label(format!("· {}", format_location(&h.location)));
-                        }
-                        ui.label(egui::RichText::new(format!("({})", format_via(&h.via))).weak());
-                    });
-                    ui.label(egui::RichText::new(&h.path).small().weak());
-                    ui.add(egui::Label::new(highlighted(&h.snippet, &q, 14.0, &visuals)).wrap());
-                    ui.add_space(10.0);
-                }
-                if let Some(p) = open_path {
-                    let _ = open::that(p);
-                }
-            });
-        });
-
+        self.sheet_ui(&ctx);
         self.welcome_ui(&ctx);
     }
 }
@@ -513,10 +783,10 @@ impl eframe::App for App {
 #[cfg(windows)]
 fn attach_console() {
     use std::os::windows::io::IntoRawHandle;
+    use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::Console::{
         ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
     };
-    use windows::Win32::Foundation::HANDLE;
     let missing = |which: STD_HANDLE| unsafe { GetStdHandle(which).map(|h| h.is_invalid()).unwrap_or(true) };
     let (no_out, no_err) = (missing(STD_OUTPUT_HANDLE), missing(STD_ERROR_HANDLE));
     if !(no_out || no_err) {
@@ -549,7 +819,7 @@ fn main() -> eframe::Result {
         std::process::exit(seekr::cli::main(args));
     }
     if let Some(report) = std::env::var_os("SEEKR_SELFTEST") {
-        std::process::exit(if seekr::selftest::run(std::path::Path::new(&report)) { 0 } else { 1 });
+        std::process::exit(if seekr::selftest::run(Path::new(&report)) { 0 } else { 1 });
     }
     let icon = image::load_from_memory(ICON_PNG).ok().map(|i| {
         let rgba = i.to_rgba8();
@@ -558,8 +828,11 @@ fn main() -> eframe::Result {
     let size = std::env::var("SEEKR_WINDOW") // e.g. 900x420 (used for documentation screenshots)
         .ok()
         .and_then(|v| v.split_once('x').and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?])))
-        .unwrap_or([900.0, 640.0]);
-    let mut viewport = egui::ViewportBuilder::default().with_inner_size(size).with_title(format!("Seekr {}", seekr::VERSION));
+        .unwrap_or([940.0, 680.0]);
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size(size)
+        .with_min_inner_size([560.0, 420.0])
+        .with_title(format!("Seekr {}", seekr::VERSION));
     if let Some(icon) = icon {
         viewport = viewport.with_icon(icon);
     }

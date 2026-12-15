@@ -98,3 +98,21 @@ fn ocr_reads_turkish_text_when_windows_ocr_is_present() {
     ];
     assert!(ocr::ocr_image_bytes(png).is_ok());
 }
+
+#[test]
+fn removing_a_folder_drops_only_its_files() {
+    let base = std::env::temp_dir().join(format!("seekr-rm-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (a, ab) = (base.join("a"), base.join("ab"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&ab).unwrap();
+    write(&a, "x.txt", "alpha");
+    write(&ab, "y.txt", "beta");
+    let mut store = Store::memory().unwrap();
+    index(&mut store, None, &[a.clone(), ab.clone()]);
+    assert_eq!(store.remove_under(&a.to_string_lossy()).unwrap(), 1);
+    assert_eq!(store.stats().unwrap().files, 1);
+    assert!(search(&mut store, None, "beta", 5).unwrap().len() == 1);
+    assert!(search(&mut store, None, "alpha", 5).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&base);
+}

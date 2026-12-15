@@ -24,7 +24,8 @@ images (OCR). Built to work well on Turkish documents. One small native program 
   letters well; it needs an OCR language installed, Turkish Windows has it).
 - **Local and light:** CPU only, no GPU; everything lives in a single SQLite file. Your data never leaves your machine.
   The installer is small; the optional ~60 MB model is downloaded once (also possible from the installer).
-- **English / Türkçe:** the interface and command line follow your Windows language; switch from the **Language** menu.
+- **Quiet, keyboard-friendly interface:** passages first, files second; light and dark follow Windows. `↑` `↓` move, `Enter` opens, `Esc` clears; right-click for *Show in folder*.
+- **English / Türkçe:** the interface and command line follow your Windows language; switch it in the **Folders** panel.
 
 ### Install
 
@@ -106,7 +107,8 @@ resimlerin (OCR) içini okur. Türkçe belgeler için tasarlandı. Rust ile yaz�
   harfleri iyi okur; bir OCR dil paketi gerekir, Türkçe Windows'ta vardır).
 - **Yerel ve hafif:** yalnızca CPU; her şey tek bir SQLite dosyasında. Verileriniz bilgisayarınızdan çıkmaz.
   Kurulum dosyası küçüktür; isteğe bağlı ~60 MB'lık model bir kez indirilir (kurulumdan da indirilebilir).
-- **English / Türkçe:** arayüz ve komut satırı Windows diline uyar; **Dil** menüsünden değiştirilir.
+- **Sakin, klavye dostu arayüz:** önce alıntı, sonra dosya; açık/koyu tema Windows'u izler. `↑` `↓` gezinir, `Enter` açar, `Esc` temizler; sağ tık ile *Klasörde göster*.
+- **English / Türkçe:** arayüz ve komut satırı Windows diline uyar; **Klasörler** panelinden değiştirilir.
 
 ### Kurulum
 

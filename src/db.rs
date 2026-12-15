@@ -127,6 +127,18 @@ impl Store {
         Ok(())
     }
 
+    /// Remove every indexed file inside `root` (the folder itself or anything below it).
+    pub fn remove_under(&mut self, root: &str) -> Result<usize> {
+        let prefix = format!("{}{}", root.trim_end_matches(['\\', '/']), std::path::MAIN_SEPARATOR);
+        let doomed: Vec<String> =
+            self.all_file_states()?.into_keys().filter(|p| p == root || p.starts_with(&prefix)).collect();
+        for p in &doomed {
+            self.delete_file(p)?;
+        }
+        self.matrix = None;
+        Ok(doomed.len())
+    }
+
     /// Add a file, replacing any previous version. `chunks`: (location, text).
     pub fn add_file(
         &mut self,
