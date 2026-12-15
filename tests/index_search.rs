@@ -11,7 +11,7 @@ fn write(dir: &std::path::Path, name: &str, text: &str) -> PathBuf {
 }
 
 fn index(store: &mut Store, emb: Option<&mut HashEmbedder>, roots: &[PathBuf]) -> seekr::indexer::Report {
-    index_paths(store, emb.map(|e| e as &mut dyn Embedder), roots, &mut |_| {}, true, None)
+    index_paths(store, emb.map(|e| e as &mut dyn Embedder), roots, &mut |_, _| {}, true, None)
 }
 
 #[test]

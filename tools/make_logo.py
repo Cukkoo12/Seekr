@@ -59,8 +59,31 @@ def make() -> Image.Image:
     return base.resize((1024, 1024), Image.LANCZOS)
 
 
+def wizard_images(logo: Image.Image) -> None:
+    """Inno Setup wizard sidebar (164x314) and small corner image (55x55)."""
+    from PIL import ImageFont
+
+    side = gradient(314).crop((0, 0, 164, 314))
+    big = logo.resize((128, 128), Image.LANCZOS)
+    side.paste(big, (18, 40), big)
+    d = ImageDraw.Draw(side)
+    for path in ("C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf"):
+        try:
+            font = ImageFont.truetype(path, 30)
+            break
+        except OSError:
+            font = ImageFont.load_default()
+    d.text((82, 200), "Seekr", fill="white", font=font, anchor="mm")
+    side.save(ROOT / "assets" / "wizard.bmp", "BMP")
+    small = Image.new("RGB", (55, 55), "white")
+    ic = logo.resize((55, 55), Image.LANCZOS)
+    small.paste(ic, (0, 0), ic)
+    small.save(ROOT / "assets" / "wizard-small.bmp", "BMP")
+
+
 if __name__ == "__main__":
     logo = make()
+    wizard_images(logo)
     logo.save(ROOT / "docs" / "logo.png")
     logo.resize((256, 256), Image.LANCZOS).save(ROOT / "assets" / "icon.png")
     sizes = [(s, s) for s in (16, 24, 32, 48, 64, 128, 256)]

@@ -1,6 +1,6 @@
-; Inno Setup: ISCC /DAppVersion=0.2.0 packaging\installer.iss  →  dist\Seekr-Setup-<version>.exe
+; Inno Setup: ISCC /DAppVersion=0.2.1 packaging\installer.iss  →  dist\Seekr-Setup-<version>.exe
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.2.1"
 #endif
 
 [Setup]
@@ -18,6 +18,9 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 UninstallDisplayIcon={app}\Seekr.exe
 SetupIconFile=..\assets\seekr.ico
+WizardStyle=modern
+WizardImageFile=..\assets\wizard.bmp
+WizardSmallImageFile=..\assets\wizard-small.bmp
 LicenseFile=..\LICENSE
 
 [Languages]

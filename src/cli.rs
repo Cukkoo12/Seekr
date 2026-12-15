@@ -95,7 +95,11 @@ fn run(cmd: &str, sub: &clap::ArgMatches) -> i32 {
                 &mut store,
                 emb.as_mut().map(|e| e as &mut dyn Embedder),
                 &roots,
-                &mut |f| println!("→ {f}"),
+                &mut |f, indexing| {
+                    if indexing {
+                        println!("→ {f}");
+                    }
+                },
                 true,
                 None,
             );

@@ -88,20 +88,22 @@ fn process(
     key: &str,
     old: Option<&(f64, i64)>,
     rep: &mut Report,
-    progress: &mut dyn FnMut(&str),
+    progress: &mut dyn FnMut(&str, bool),
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let md = std::fs::metadata(p)?;
     if md.len() > MAX_BYTES {
         rep.skipped += 1;
+        progress(key, false);
         return Ok(());
     }
     if let Some(&(m, s)) = old {
         if (m - mtime_secs(&md)).abs() < 1e-3 && s == md.len() as i64 {
             rep.skipped += 1;
+            progress(key, false);
             return Ok(());
         }
     }
-    progress(key);
+    progress(key, true);
     if index_file(store, embedder, p)? {
         if old.is_some() { rep.updated += 1 } else { rep.added += 1 }
     }
@@ -112,7 +114,7 @@ pub fn index_paths(
     store: &mut Store,
     mut embedder: Option<&mut dyn Embedder>,
     roots: &[PathBuf],
-    progress: &mut dyn FnMut(&str),
+    progress: &mut dyn FnMut(&str, bool), // (path, true = being (re)indexed, false = unchanged/skipped)
     prune: bool,
     cancel: Option<&AtomicBool>,
 ) -> Report {

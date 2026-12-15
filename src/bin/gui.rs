@@ -11,7 +11,9 @@ use seekr::search::{Hit, search};
 use seekr::textutil::highlight_spans;
 use serde_json::json;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
@@ -42,6 +44,9 @@ struct App {
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     frames: u32,
+    /// set by the Stop button; the indexing worker checks it between files
+    cancel: Arc<AtomicBool>,
+    logo: Option<egui::TextureHandle>,
 }
 
 fn suggested_folders() -> Vec<(String, String, bool)> {
@@ -61,6 +66,12 @@ fn suggested_folders() -> Vec<(String, String, bool)> {
         }
     }
     out
+}
+
+fn load_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let rgba = image::load_from_memory(ICON_PNG).ok()?.to_rgba8();
+    let img = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());
+    Some(ctx.load_texture("logo", img, egui::TextureOptions::LINEAR))
 }
 
 fn install_fonts(ctx: &egui::Context) {
@@ -95,12 +106,17 @@ impl App {
             tx,
             rx,
             frames: 0,
+            cancel: Arc::new(AtomicBool::new(false)),
+            logo: load_logo(&cc.egui_ctx),
         };
         if let Ok(q) = std::env::var("SEEKR_DEMO_QUERY") {
             app.query = q;
             app.changed_at = Some(Instant::now());
         }
         app.start_warmup(&cc.egui_ctx);
+        if std::env::var_os("SEEKR_AUTOINDEX").is_some() && !app.folders.is_empty() {
+            app.start_worker(&cc.egui_ctx, app.folders.clone()); // used for documentation screenshots/tests
+        }
         if app.folders.is_empty() && !load_setting("welcome_done").and_then(|v| v.as_bool()).unwrap_or(false) {
             app.welcome = Some(Welcome { items: suggested_folders() });
         }
@@ -158,7 +174,9 @@ impl App {
             return;
         }
         self.busy = true;
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        self.status = t("ui.scanning", &[]);
+        self.cancel.store(false, Ordering::Relaxed);
+        let (tx, ctx, cancel) = (self.tx.clone(), ctx.clone(), self.cancel.clone());
         std::thread::spawn(move || {
             let say = |m: String| {
                 let _ = tx.send(Msg::Status(m));
@@ -184,18 +202,32 @@ impl App {
                 match Store::open(db_path()) {
                     Ok(mut store) => {
                         let mut emb = if model_ready(&dir) { E5Embedder::new(&dir, None).ok() } else { None };
+                        say(t("ui.scanning", &[]));
+                        let (mut checked, mut indexed) = (0usize, 0usize);
+                        let mut last_update = Instant::now() - Duration::from_secs(1);
                         let rep = index_paths(
                             &mut store,
                             emb.as_mut().map(|e| e as &mut dyn Embedder),
                             &roots,
-                            &mut |f| {
-                                let name = std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                                say(t("ui.indexing", &[("name", &name)]));
+                            &mut |f, indexing| {
+                                checked += 1;
+                                indexed += indexing as usize;
+                                // update the status ~10 times a second, not for every file
+                                if indexing || last_update.elapsed() >= Duration::from_millis(100) {
+                                    last_update = Instant::now();
+                                    let name = std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                    say(t(
+                                        "ui.progress",
+                                        &[("checked", &checked.to_string()), ("indexed", &indexed.to_string()), ("name", &name)],
+                                    ));
+                                }
                             },
                             true,
-                            None,
+                            Some(&cancel),
                         );
-                        if !download_failed {
+                        if cancel.load(Ordering::Relaxed) {
+                            say(t("ui.stopped", &[]));
+                        } else if !download_failed {
                             say(t(
                                 "ui.done",
                                 &[
@@ -364,6 +396,9 @@ impl eframe::App for App {
 
         egui::Panel::top("menu").show_inside(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
+                if let Some(logo) = &self.logo {
+                    ui.add(egui::Image::new((logo.id(), egui::vec2(18.0, 18.0))));
+                }
                 ui.menu_button(t("ui.language", &[]), |ui| {
                     for (code, name) in LANGS {
                         if ui.radio(lang() == code, name).clicked() {
@@ -379,6 +414,20 @@ impl eframe::App for App {
 
         egui::Panel::bottom("bottom").show_inside(ui, |ui| {
             ui.add_space(4.0);
+            if self.busy {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(&self.status);
+                    let stopping = self.cancel.load(Ordering::Relaxed);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add_enabled(!stopping, egui::Button::new(t("ui.stop", &[]))).clicked() {
+                            self.cancel.store(true, Ordering::Relaxed);
+                            self.status = t("ui.stopping", &[]);
+                        }
+                    });
+                });
+                ui.separator();
+            }
             ui.horizontal(|ui| {
                 let mode = if self.embedder.is_some() { t("ui.mode.hybrid", &[]) } else { t("ui.mode.keyword", &[]) };
                 ui.label(t(
@@ -406,7 +455,9 @@ impl eframe::App for App {
                     }
                 });
             });
-            ui.label(egui::RichText::new(&self.status).weak());
+            if !self.busy {
+                ui.label(egui::RichText::new(&self.status).weak());
+            }
             ui.add_space(2.0);
         });
 
