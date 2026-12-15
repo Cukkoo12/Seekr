@@ -18,7 +18,7 @@ images (OCR). Built to work well on Turkish documents.
 - **Turkish-aware:** correct `I/ı` and `İ/i` handling and `ç ğ ö ş ü` folding, so `calisma`, `ÇALIŞMA` and `çalışma`
   return the same results. Prefix matching finds `rapor` → `raporu`, `raporlarımız`.
 - **Many formats:** `.txt .md .csv .html .json` (UTF-8 / Windows-1254 / UTF-16 auto-detected), `.docx` (tables included),
-  `.pdf` (with page numbers), images and scanned PDF pages via OCR (RapidOCR, ONNX).
+  `.pdf` (with page numbers), images and scanned PDF pages via OCR (the built-in Windows OCR engine, which reads Turkish letters well; `pip install seekr[rapidocr]` adds a RapidOCR fallback for other systems).
 - **Local and light:** CPU only, no GPU; everything lives in a single SQLite file. Your data never leaves your machine
   (the only network use is the one-time model download).
 - **Incremental indexing:** only changed files are reprocessed, deleted files are dropped, and a corrupt file never aborts a scan.
@@ -79,17 +79,14 @@ Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`, which tests, builds
 
 ### Status and known limitations
 
-- Tests run against a fake embedder. **End-to-end verification with the real e5 model** and **running the installer on a clean
-  Windows machine** have not been done yet (the PyInstaller build was verified on Linux, the Windows installer is produced by CI).
-- RapidOCR's default model is Chinese/English-oriented and may misread `ç ğ ı ö ş ü`. ASCII-folded search mitigates this;
-  switching to a Latin/Turkish recognition model is on the roadmap.
+- Most tests run against a fake embedder; the real model was verified end-to-end from the command line (download, index, semantic search). **Running the installer on a clean Windows machine** has not been done yet (the installer is produced by CI; the frozen app passes a built-in self-test: `SEEKR_SELFTEST=report.txt Seekr.exe`).
+- OCR uses the Windows built-in engine, so it needs the OCR language pack of the document's language (Turkish Windows already has it). Without any OCR language, images are skipped.
 - Folder watching (watchdog) is not wired into the GUI yet; re-indexing is manual.
 - The UI and CLI are bilingual (English / Türkçe). The language is auto-detected from your system; override it with the **Language** menu, `seekr --lang tr|en ...` or the `SEEKR_LANG` environment variable.
 
 ### Roadmap
 
 - [ ] Live folder watching
-- [ ] A Turkish-capable OCR model
 - [ ] `.pptx`, `.xlsx`, `.epub` support
 - [ ] sqlite-vec for approximate search on large archives
 - [ ] Evaluation set (MRR / nDCG) and model comparison
@@ -115,7 +112,7 @@ resimlerin (OCR) içini okur. Türkçe belgeler için tasarlandı.
 - **Türkçe'ye duyarlı:** `I/ı` – `İ/i` kuralları, `ç ğ ö ş ü` katlama. `calisma`, `ÇALIŞMA` ve `çalışma` aynı sonucu bulur;
   ön ek eşleşmesiyle `rapor` → `raporu`, `raporlarımız`.
 - **Çok biçimli:** `.txt .md .csv .html .json` (UTF-8 / Windows-1254 / UTF-16 otomatik), `.docx` (tablolar dahil),
-  `.pdf` (sayfa numarasıyla), resimler ve taranmış PDF sayfaları için OCR (RapidOCR, ONNX).
+  `.pdf` (sayfa numarasıyla), resimler ve taranmış PDF sayfaları için OCR (Windows'un yerleşik OCR motoru, Türkçe harfleri iyi okur; Windows dışı sistemler için `pip install seekr[rapidocr]` ile RapidOCR yedeği eklenir).
 - **Yerel ve hafif:** GPU gerekmez; her şey tek bir SQLite dosyasında. Veriniz makinenizden çıkmaz
   (model indirme dışında ağ kullanılmaz).
 - **Artımlı indeksleme:** yalnızca değişen dosyalar yeniden işlenir, silinenler indeksten düşer; bozuk dosya taramayı durdurmaz.
@@ -145,10 +142,8 @@ Sorgu iki yoldan sıralanır ve RRF ile birleştirilir. Kök bulucu yerine *katl
 
 ### Durum ve bilinen sınırlar
 
-- Testler sahte bir gömücüyle çalışır; **gerçek e5 modeliyle uçtan uca doğrulama** ve **kurulum dosyasının temiz bir
-  Windows makinesinde denenmesi** henüz yapılmadı.
-- OCR motorunun (RapidOCR) varsayılan modeli Çince/İngilizce ağırlıklıdır; `ç ğ ı ö ş ü` harflerinde hata yapabilir.
-  ASCII katlamalı arama bunu kısmen telafi eder; Türkçe'ye uygun modele geçmek yol haritasında.
+- Testlerin çoğu sahte bir gömücüyle çalışır; gerçek model komut satırından uçtan uca doğrulandı (indirme, indeksleme, anlamsal arama). **Kurulum dosyasının temiz bir Windows makinesinde denenmesi** henüz yapılmadı (kurulum dosyasını CI üretir; paketlenmiş uygulama yerleşik bir kendini-sınama modundan geçiyor: `SEEKR_SELFTEST=rapor.txt Seekr.exe`).
+- OCR, Windows'un yerleşik motorunu kullanır; belgenin dilinin OCR dil paketi gerekir (Türkçe Windows'ta zaten vardır). Hiç OCR dili yoksa resimler atlanır.
 - Klasör izleme henüz arayüze bağlı değil; yeniden indeksleme elle tetiklenir.
 - Arayüz ve komut satırı çift dillidir (English / Türkçe). Dil sistemden otomatik algılanır; **Dil** menüsü, `seekr --lang tr|en ...` veya `SEEKR_LANG` ortam değişkeniyle değiştirilebilir.
 

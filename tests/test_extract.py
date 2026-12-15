@@ -44,7 +44,10 @@ def test_supported():
 
 def test_image_ocr(tmp_path):
     import pytest
-    pytest.importorskip("rapidocr_onnxruntime")
+
+    from seekr.extract import ocr
+    if not ocr.available():
+        pytest.skip("no OCR engine on this machine")
     import glob
 
     from PIL import Image, ImageDraw, ImageFont
@@ -58,3 +61,56 @@ def test_image_ocr(tmp_path):
     p = tmp_path / "a.png"
     im.save(p)
     assert "raporu" in extract(p)[0][1].lower()
+
+
+def _text_png(text, size=(1000, 140)):
+    import glob
+    import io
+
+    import pytest
+    from PIL import Image, ImageDraw, ImageFont
+    fonts = glob.glob("C:/Windows/Fonts/arial.ttf") + glob.glob("/usr/share/fonts/**/Liberation*Sans-Regular.ttf",
+                                                                 recursive=True)
+    if not fonts:
+        pytest.skip("no font")
+    im = Image.new("RGB", size, "white")
+    ImageDraw.Draw(im).text((20, 40), text, fill="black", font=ImageFont.truetype(fonts[0], 44))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_windows_ocr_keeps_turkish_letters():
+    import pytest
+
+    from seekr.extract import ocr
+    if ocr.backend() != "windows":
+        pytest.skip("Windows OCR not available")
+    from winrt.windows.media.ocr import OcrEngine
+    if "tr" not in [lang.language_tag.lower()[:2] for lang in OcrEngine.available_recognizer_languages]:
+        pytest.skip("Turkish OCR language pack is not installed")
+    text = ocr.ocr_image_bytes(_text_png("Çalışma öğrenci şişli ÜNİVERSİTE"))
+    assert "Çalışma" in text and "öğrenci" in text and "ÜNİVERSİTE" in text
+
+
+def test_ocr_runs_in_a_worker_thread():
+    import threading
+
+    import pytest
+
+    from seekr.extract import ocr
+    if not ocr.available():
+        pytest.skip("no OCR engine on this machine")
+    out = []
+    t = threading.Thread(target=lambda: out.append(ocr.ocr_image_bytes(_text_png("Butce raporu 2026"))))
+    t.start()
+    t.join(60)
+    assert out and "raporu" in out[0].lower()
+
+
+def test_images_are_skipped_without_an_ocr_engine(tmp_path, monkeypatch):
+    from seekr.extract import ocr
+    monkeypatch.setattr(ocr, "available", lambda: False)
+    p = tmp_path / "a.png"
+    p.write_bytes(_text_png("whatever"))
+    assert extract(p) == []

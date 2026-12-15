@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from . import ocr
+
 _ENCODINGS = ("utf-8-sig", "cp1254", "iso-8859-9", "utf-16")  # cp1254 (Turkish) is common on Windows
 
 
@@ -30,25 +32,10 @@ def read_docx(path: Path) -> list[tuple[str, str]]:
     return [("", "\n".join(parts))]
 
 
-_ocr = None
-
-
-def _ocr_engine():
-    global _ocr
-    if _ocr is None:
-        from rapidocr_onnxruntime import RapidOCR
-
-        _ocr = RapidOCR()
-    return _ocr
-
-
-def ocr_image_bytes(data) -> str:
-    result, _ = _ocr_engine()(data)
-    return "\n".join(line[1] for line in (result or []))
-
-
 def read_image(path: Path) -> list[tuple[str, str]]:
-    return [("OCR", ocr_image_bytes(str(path)))]
+    if not ocr.available():
+        return []  # no OCR engine: images simply contribute no text
+    return [("OCR", ocr.ocr_image_bytes(path.read_bytes()))]
 
 
 def read_pdf(path: Path, min_chars: int = 25) -> list[tuple[str, str]]:
@@ -59,16 +46,16 @@ def read_pdf(path: Path, min_chars: int = 25) -> list[tuple[str, str]]:
     for n, page in enumerate(PdfReader(str(path)).pages, start=1):
         text = (page.extract_text() or "").strip()
         loc = f"p. {n}"
-        if len(text) < min_chars:
+        if len(text) < min_chars and ocr.available():
             ocr_parts = []
             try:
                 for img in page.images:
-                    ocr_parts.append(ocr_image_bytes(img.data))
+                    ocr_parts.append(ocr.ocr_image_bytes(img.data))
             except Exception:  # noqa: BLE001, S110 - a broken image must not drop the page
                 pass
-            ocr = "\n".join(p for p in ocr_parts if p.strip())
-            if ocr:
-                text, loc = (text + "\n" + ocr).strip(), f"p. {n} (OCR)"
+            ocr_text = "\n".join(p for p in ocr_parts if p.strip())
+            if ocr_text:
+                text, loc = (text + "\n" + ocr_text).strip(), f"p. {n} (OCR)"
         if text:
             out.append((loc, text))
     return out
