@@ -7,7 +7,7 @@ from pathlib import Path
 
 def data_dir() -> Path:
     base = os.environ.get("LOCALAPPDATA") or os.path.join(Path.home(), ".local", "share")
-    d = Path(os.environ.get("BULUCU_HOME", Path(base) / "Bulucu"))
+    d = Path(os.environ.get("SEEKR_HOME", Path(base) / "Seekr"))
     d.mkdir(parents=True, exist_ok=True)
     return d
 

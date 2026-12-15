@@ -1,4 +1,4 @@
-"""Komut satırı arayüzü: bulucu index | search | model | stats"""
+"""Komut satırı arayüzü: seekr index | search | model | stats"""
 from __future__ import annotations
 
 import argparse
@@ -22,7 +22,7 @@ def get_embedder():
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    ap = argparse.ArgumentParser(prog="bulucu", description="Yerel hibrit dosya içeriği arama")
+    ap = argparse.ArgumentParser(prog="seekr", description="Yerel hibrit dosya içeriği arama")
     ap.add_argument("--version", action="version", version=__version__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("index", help="klasör/dosyaları indeksle")
@@ -44,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     store = Store(db_path())
     emb = get_embedder()
     if emb is None and a.cmd in ("index", "search"):
-        print("Not: anlamsal model yok, yalnızca kelime araması. `bulucu model` ile indirin.",
+        print("Not: anlamsal model yok, yalnızca kelime araması. `seekr model` ile indirin.",
               file=sys.stderr)
     if a.cmd == "index":
         r = index_paths(store, emb, [p.resolve() for p in a.paths],

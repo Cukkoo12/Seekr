@@ -13,7 +13,7 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install -e ".[gui,dev]" pyinstaller
       - run: pytest -q
-      - run: pyinstaller packaging/bulucu.spec --noconfirm --distpath dist --workpath build
+      - run: pyinstaller packaging/seekr.spec --noconfirm --distpath dist --workpath build
       - name: Inno Setup ile kurulum dosyası
         shell: pwsh
         run: |
@@ -22,5 +22,5 @@ jobs:
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" packaging\installer.iss
       - uses: softprops/action-gh-release@v2
         with:
-          files: dist/Bulucu-Setup-*.exe
+          files: dist/Seekr-Setup-*.exe
           generate_release_notes: true

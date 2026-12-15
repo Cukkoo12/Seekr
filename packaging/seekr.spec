@@ -1,4 +1,4 @@
-# PyInstaller: `pyinstaller packaging/bulucu.spec`  →  dist/Bulucu/Bulucu.exe
+# PyInstaller: `pyinstaller packaging/seekr.spec`  →  dist/Seekr/Seekr.exe
 from PyInstaller.utils.hooks import collect_all
 
 datas, binaries, hiddenimports = [], [], []
@@ -16,5 +16,5 @@ a = Analysis(
               "PySide6.Qt3DCore", "PySide6.QtMultimedia"],
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Bulucu", console=False)
-coll = COLLECT(exe, a.binaries, a.datas, name="Bulucu")
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Seekr", console=False)
+coll = COLLECT(exe, a.binaries, a.datas, name="Seekr")

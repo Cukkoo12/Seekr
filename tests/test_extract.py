@@ -3,7 +3,7 @@ from pathlib import Path
 import docx
 from reportlab.pdfgen import canvas
 
-from bulucu.extract import extract, supported
+from seekr.extract import extract, supported
 
 
 def test_text_encodings(tmp_path):

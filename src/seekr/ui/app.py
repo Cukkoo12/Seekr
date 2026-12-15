@@ -76,7 +76,7 @@ def render_hit(h: Hit, query: str) -> str:
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"Bulucu {__version__}")
+        self.setWindowTitle(f"Seekr {__version__}")
         self.resize(900, 640)
         self.store = Store(db_path())
         self.embedder = E5Embedder() if model_ready() else None
@@ -169,7 +169,7 @@ class MainWindow(QMainWindow):
 
 def main() -> int:
     app = QApplication(sys.argv)
-    app.setApplicationName("Bulucu")
+    app.setApplicationName("Seekr")
     win = MainWindow()
     win.show()
     return app.exec()

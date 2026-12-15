@@ -1,7 +1,7 @@
 
-from bulucu.embed.base import HashEmbedder
-from bulucu.index.db import Store
-from bulucu.search.hybrid import search
+from seekr.embed.base import HashEmbedder
+from seekr.index.db import Store
+from seekr.search.hybrid import search
 
 
 def make():

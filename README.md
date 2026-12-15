@@ -1,10 +1,10 @@
-# Bulucu
+# Seekr
 
 **Dosyalarınızın içinde arayan, tamamen yerel ve çevrimdışı çalışan masaüstü arama aracı** (Windows öncelikli).
 Kelime araması (SQLite FTS5) ile anlam araması (çok dilli embedding) birleşir; PDF, Word, metin dosyaları ve
 resimlerin (OCR) içini okur. Türkçe belgeler için tasarlandı.
 
-![Bulucu ekran görüntüsü](docs/screenshot.png)
+![Seekr ekran görüntüsü](docs/screenshot.png)
 
 > *Local-first desktop search for the contents of your files: SQLite FTS5 keyword search + multilingual-e5-small
 > semantic search (CPU only, ONNX), fused with Reciprocal Rank Fusion. Reads PDF, DOCX, text and images (OCR).
@@ -20,22 +20,22 @@ resimlerin (OCR) içini okur. Türkçe belgeler için tasarlandı.
 - **Yerel ve hafif:** GPU gerekmez; her şey tek bir SQLite dosyasında. Veriniz makinenizden çıkmaz
   (model indirme dışında ağ kullanılmaz).
 - **Artımlı indeksleme:** yalnızca değişen dosyalar yeniden işlenir, silinenler indeksten düşer; bozuk dosya taramayı durdurmaz.
-- **Arayüz + CLI:** PySide6 arayüzü ve `bulucu` komutu.
+- **Arayüz + CLI:** PySide6 arayüzü ve `seekr` komutu.
 
 ## Kurulum
 
-**Windows:** [Releases](../../releases) sayfasından `Bulucu-Setup-<sürüm>.exe` dosyasını indirip çalıştırın.
+**Windows:** [Releases](../../releases) sayfasından `Seekr-Setup-<sürüm>.exe` dosyasını indirip çalıştırın.
 İlk indekslemede anlamsal model (~120 MB) bir kez indirilir; indirilmezse uygulama yalnızca kelime araması yapar.
 
 **Kaynaktan (Windows / Linux / macOS):**
 
 ```bash
-git clone <bu-repo> && cd bulucu
+git clone <bu-repo> && cd seekr
 pip install -e ".[gui,dev]"
-bulucu model                      # anlamsal modeli indir (isteğe bağlı)
-bulucu index ~/Belgeler           # klasörü indeksle
-bulucu search "proje bütçesi"    # ara
-python -m bulucu.ui.app           # arayüzü aç
+seekr model                      # anlamsal modeli indir (isteğe bağlı)
+seekr index ~/Belgeler           # klasörü indeksle
+seekr search "proje bütçesi"    # ara
+python -m seekr.ui.app           # arayüzü aç
 ```
 
 ## Mimari
@@ -69,7 +69,7 @@ python -m bulucu.ui.app           # arayüzü aç
 ```bash
 pip install -e ".[gui,dev]"
 pytest -q && ruff check src tests
-pyinstaller packaging/bulucu.spec          # dist/Bulucu/
+pyinstaller packaging/seekr.spec          # dist/Seekr/
 iscc /DAppVersion=0.1.0 packaging/installer.iss   # Windows kurulum dosyası
 ```
 

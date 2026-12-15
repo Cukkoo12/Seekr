@@ -17,7 +17,7 @@ MAX_LEN = 512
 
 def default_model_dir() -> Path:
     base = os.environ.get("LOCALAPPDATA") or os.path.join(Path.home(), ".local", "share")
-    return Path(os.environ.get("BULUCU_MODEL_DIR", Path(base) / "Bulucu" / "models" / "e5-small"))
+    return Path(os.environ.get("SEEKR_MODEL_DIR", Path(base) / "Seekr" / "models" / "e5-small"))
 
 
 def model_ready(model_dir: Path | None = None) -> bool:
@@ -54,7 +54,7 @@ class E5Embedder:
 
         d = model_dir or default_model_dir()
         if not model_ready(d):
-            raise FileNotFoundError(f"Model bulunamadı: {d}. `bulucu model` ile indirin.")
+            raise FileNotFoundError(f"Model bulunamadı: {d}. `seekr model` ile indirin.")
         so = ort.SessionOptions()
         if threads:
             so.intra_op_num_threads = threads

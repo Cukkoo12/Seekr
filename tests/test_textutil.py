@@ -1,4 +1,4 @@
-from bulucu.textutil import chunk_text, fold, fts_query, tr_lower
+from seekr.textutil import chunk_text, fold, fts_query, tr_lower
 
 
 def test_turkish_lowercase():

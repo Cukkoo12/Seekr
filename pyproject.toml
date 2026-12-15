@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "bulucu"
+name = "seekr"
 version = "0.1.0"
 description = "Dosyalarınızın içinde arayan yerel, çevrimdışı, hibrit (kelime + anlam) arama aracı"
 readme = "README.md"
@@ -25,10 +25,10 @@ gui = ["PySide6-Essentials>=6.6"]
 dev = ["pytest>=8", "ruff>=0.5", "reportlab>=4"]
 
 [project.scripts]
-bulucu = "bulucu.cli:main"
+seekr = "seekr.cli:main"
 
 [project.gui-scripts]
-bulucu-gui = "bulucu.ui.app:main"
+seekr-gui = "seekr.ui.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
