@@ -223,3 +223,67 @@ fn watcher_reports_changes_and_they_can_be_applied() {
     assert!(search(&mut store, None, "gece yarısı", 5).unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+struct FailingEmbedder;
+
+impl Embedder for FailingEmbedder {
+    fn model_id(&self) -> &str {
+        "failing-model"
+    }
+    fn ensure_ready(&mut self) -> Result<(), seekr::embed::BoxError> {
+        Err("corrupt model".into())
+    }
+    fn embed_passages(&mut self, _: &[String]) -> Result<Vec<Vec<f32>>, seekr::embed::BoxError> {
+        Err("should not be called".into())
+    }
+    fn embed_query(&mut self, _: &str) -> Result<Vec<f32>, seekr::embed::BoxError> {
+        Err("should not be called".into())
+    }
+}
+
+#[test]
+fn failing_embedder_keeps_existing_keyword_index() {
+    let dir = std::env::temp_dir().join(format!("seekr-fail-emb-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write(&dir, "note.txt", "Önemli proje bütçe belgesi.");
+    let mut store = Store::memory().unwrap();
+    assert_eq!(index(&mut store, None, &[dir.clone()]).added, 1);
+
+    let mut bad = FailingEmbedder;
+    let r = index_paths(&mut store, Some(&mut bad), &[dir.clone()], &mut |_, _| {}, true, None);
+    assert!(!r.rebuilt, "a broken model must not reset a working keyword index");
+    assert!(!r.errors.is_empty());
+    assert_eq!(search(&mut store, None, "butce", 5).unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn empty_file_is_recorded_and_skipped_on_rescan() {
+    let dir = std::env::temp_dir().join(format!("seekr-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write(&dir, "empty.txt", "   \n\t  ");
+    let mut store = Store::memory().unwrap();
+    let r1 = index(&mut store, None, &[dir.clone()]);
+    assert_eq!((r1.added, r1.skipped), (0, 1));
+    assert_eq!(store.stats().unwrap().files, 1);
+    assert_eq!(store.stats().unwrap().chunks, 0);
+
+    let mut indexed_calls = 0usize;
+    let r2 = index_paths(
+        &mut store,
+        None,
+        &[dir.clone()],
+        &mut |_, indexing| {
+            if indexing {
+                indexed_calls += 1;
+            }
+        },
+        true,
+        None,
+    );
+    assert_eq!(indexed_calls, 0, "empty file must not be re-read when unchanged");
+    assert_eq!(r2.skipped, 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

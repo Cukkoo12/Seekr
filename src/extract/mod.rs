@@ -35,6 +35,10 @@ pub fn supported(path: &Path) -> bool {
     kind_of(path).is_some()
 }
 
+pub fn is_image(path: &Path) -> bool {
+    kind_of(path) == Some(Kind::Image)
+}
+
 pub fn read_text(bytes: &[u8]) -> String {
     if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
         let enc = if bytes[0] == 0xFF { encoding_rs::UTF_16LE } else { encoding_rs::UTF_16BE };

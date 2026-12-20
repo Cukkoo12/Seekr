@@ -37,7 +37,12 @@ jobs:
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
-          $v = "${{ github.ref_name }}".TrimStart("v")
+          $ref = "${{ github.ref_name }}"
+          if ($ref -match '^v\d') {
+            $v = $ref.TrimStart("v")
+          } else {
+            $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          }
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" packaging\installer.iss
       - name: Sign the installer (only when a code-signing certificate is configured)
         shell: pwsh

@@ -26,12 +26,31 @@ pub const DIM: usize = 384;
 
 pub trait Embedder {
     fn model_id(&self) -> &str;
+    /// Verify the embedder can initialize before touching or resetting the index.
+    fn ensure_ready(&mut self) -> Result<(), BoxError> {
+        Ok(())
+    }
     fn embed_passages(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, BoxError>;
     fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, BoxError>;
 }
 
 pub fn model_ready(dir: &Path) -> bool {
-    FILES.iter().all(|(name, _)| dir.join(name).exists())
+    FILES.iter().all(|(name, _)| dir.join(name).metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
+}
+
+fn file_sha256_matches(path: &Path, expected: &str) -> bool {
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        match f.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(_) => return false,
+        }
+    }
+    let digest: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    digest == expected
 }
 
 /// Download the model files into `dir` (verifying SHA-256). `progress(name, done, total)` in bytes.
@@ -45,7 +64,10 @@ pub fn download_model(dir: &Path, progress: &mut dyn FnMut(&str, u64, u64)) -> R
     for (name, sha256) in FILES {
         let dest = dir.join(name);
         if dest.exists() {
-            continue;
+            if file_sha256_matches(&dest, sha256) {
+                continue;
+            }
+            let _ = std::fs::remove_file(&dest); // corrupt or truncated file: re-download
         }
         let tmp = dir.join(format!("{name}.part"));
         let mut last_err: BoxError = "no download source".into();
@@ -176,56 +198,74 @@ impl E5Embedder {
         Ok(E5Embedder { session, tok, wants_type_ids })
     }
 
+    /// Encode a single already-prefixed batch (expected length <= BATCH for best CPU efficiency).
+    fn embed_batch(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, BoxError> {
+        if texts.is_empty() {
+            return Ok(vec![]);
+        }
+        let enc = self.tok.encode_batch(texts.iter().map(|s| s.as_str()).collect::<Vec<_>>(), true)?;
+        let t = enc[0].get_ids().len();
+        let b = enc.len();
+        let mut ids = Vec::with_capacity(b * t);
+        let mut mask = Vec::with_capacity(b * t);
+        for e in &enc {
+            ids.extend(e.get_ids().iter().map(|&x| x as i64));
+            mask.extend(e.get_attention_mask().iter().map(|&x| x as i64));
+        }
+        let mut inputs = ort::inputs![
+            "input_ids" => ort::value::Tensor::from_array(([b, t], ids)).map_err(ort_err)?,
+            "attention_mask" => ort::value::Tensor::from_array(([b, t], mask.clone())).map_err(ort_err)?,
+        ];
+        if self.wants_type_ids {
+            inputs.push((
+                "token_type_ids".into(),
+                ort::value::Tensor::from_array(([b, t], vec![0i64; b * t])).map_err(ort_err)?.into(),
+            ));
+        }
+        let outputs = self.session.run(inputs).map_err(ort_err)?;
+        let (shape, hidden) = outputs[0].try_extract_tensor::<f32>().map_err(ort_err)?; // (b, t, DIM)
+        let dims: &[i64] = shape;
+        if dims.len() != 3 || dims[0] as usize != b || dims[1] as usize != t || dims[2] as usize != DIM || hidden.len() < b * t * DIM {
+            return Err(format!("Unexpected model output shape: {dims:?} (expected [{b}, {t}, {DIM}])").into());
+        }
+        let mut out = Vec::with_capacity(b);
+        for row in 0..b {
+            let mut pooled = vec![0f32; DIM];
+            let mut count = 0f32;
+            for pos in 0..t {
+                if mask[row * t + pos] == 0 {
+                    continue;
+                }
+                count += 1.0;
+                let base = (row * t + pos) * DIM;
+                for (k, p) in pooled.iter_mut().enumerate() {
+                    *p += hidden[base + k];
+                }
+            }
+            let denom = count.max(1e-9);
+            pooled.iter_mut().for_each(|p| *p /= denom);
+            let norm = pooled.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
+            pooled.iter_mut().for_each(|p| *p /= norm);
+            out.push(pooled);
+        }
+        Ok(out)
+    }
+
     fn embed(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, BoxError> {
-        const BATCH: usize = 8; // small batches beat big ones on CPU (less padding)
         let mut order: Vec<usize> = (0..texts.len()).collect();
         order.sort_by_key(|&i| texts[i].len()); // similar lengths together
         let mut out: Vec<Vec<f32>> = vec![vec![]; texts.len()];
-        for group in order.chunks(BATCH) {
-            let enc = self.tok.encode_batch(group.iter().map(|&i| texts[i].as_str()).collect::<Vec<_>>(), true)?;
-            let t = enc[0].get_ids().len();
-            let b = enc.len();
-            let mut ids = Vec::with_capacity(b * t);
-            let mut mask = Vec::with_capacity(b * t);
-            for e in &enc {
-                ids.extend(e.get_ids().iter().map(|&x| x as i64));
-                mask.extend(e.get_attention_mask().iter().map(|&x| x as i64));
-            }
-            let mut inputs = ort::inputs![
-                "input_ids" => ort::value::Tensor::from_array(([b, t], ids)).map_err(ort_err)?,
-                "attention_mask" => ort::value::Tensor::from_array(([b, t], mask.clone())).map_err(ort_err)?,
-            ];
-            if self.wants_type_ids {
-                inputs.push((
-                    "token_type_ids".into(),
-                    ort::value::Tensor::from_array(([b, t], vec![0i64; b * t])).map_err(ort_err)?.into(),
-                ));
-            }
-            let outputs = self.session.run(inputs).map_err(ort_err)?;
-            let (_, hidden) = outputs[0].try_extract_tensor::<f32>().map_err(ort_err)?; // (b, t, DIM)
-            for (row, &orig) in group.iter().enumerate() {
-                let mut pooled = vec![0f32; DIM];
-                let mut count = 0f32;
-                for pos in 0..t {
-                    if mask[row * t + pos] == 0 {
-                        continue;
-                    }
-                    count += 1.0;
-                    let base = (row * t + pos) * DIM;
-                    for (k, p) in pooled.iter_mut().enumerate() {
-                        *p += hidden[base + k];
-                    }
-                }
-                let denom = count.max(1e-9);
-                pooled.iter_mut().for_each(|p| *p /= denom);
-                let norm = pooled.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
-                pooled.iter_mut().for_each(|p| *p /= norm);
-                out[orig] = pooled;
+        for group in order.chunks(EMBED_BATCH) {
+            let batch_texts: Vec<String> = group.iter().map(|&i| texts[i].clone()).collect();
+            for (v, &orig) in self.embed_batch(&batch_texts)?.into_iter().zip(group) {
+                out[orig] = v;
             }
         }
         Ok(out)
     }
 }
+
+const EMBED_BATCH: usize = 8; // small batches beat big ones on CPU (less padding)
 
 impl Embedder for E5Embedder {
     fn model_id(&self) -> &str {
@@ -291,12 +331,26 @@ impl<T: Send + 'static> IdleCache<T> {
         let mut guard = self.slot.lock().map_err(|_| BoxError::from("the model lock is poisoned"))?;
         if guard.is_none() {
             *guard = Some(load()?);
+            if let Ok(mut t) = self.last_used.lock() {
+                *t = std::time::Instant::now();
+            }
         }
         let result = f(guard.as_mut().unwrap());
         if let Ok(mut t) = self.last_used.lock() {
             *t = std::time::Instant::now();
         }
         result
+    }
+
+    /// Run `f` immediately if the value is currently loaded and not locked; never loads or blocks.
+    pub fn try_with_loaded<R>(&self, f: impl FnOnce(&mut T) -> Result<R, BoxError>) -> Option<Result<R, BoxError>> {
+        let mut guard = self.slot.try_lock().ok()?;
+        let val = guard.as_mut()?;
+        let result = f(val);
+        if let Ok(mut t) = self.last_used.lock() {
+            *t = std::time::Instant::now();
+        }
+        Some(result)
     }
 }
 
@@ -334,6 +388,11 @@ impl SharedEmbedder {
         self.with(|_| Ok(())).is_ok()
     }
 
+    /// Embed a query immediately if the model is already loaded and uncontended. Never loads or blocks.
+    pub fn try_embed_query_if_loaded(&self, text: &str) -> Option<Result<Vec<f32>, BoxError>> {
+        self.cache.try_with_loaded(|m| m.embed_query(text))
+    }
+
     fn with<R>(&self, f: impl FnOnce(&mut E5Embedder) -> Result<R, BoxError>) -> Result<R, BoxError> {
         let dir = self.dir.clone();
         self.cache.with(move || E5Embedder::new(&dir, None), f)
@@ -344,8 +403,22 @@ impl Embedder for SharedEmbedder {
     fn model_id(&self) -> &str {
         MODEL_ID
     }
+    fn ensure_ready(&mut self) -> Result<(), BoxError> {
+        self.with(|_| Ok(()))
+    }
     fn embed_passages(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, BoxError> {
-        self.with(|m| m.embed_passages(texts))
+        // Lock per small batch so a background indexing job never stalls a UI search for long.
+        let mut order: Vec<usize> = (0..texts.len()).collect();
+        order.sort_by_key(|&i| texts[i].len());
+        let mut out: Vec<Vec<f32>> = vec![vec![]; texts.len()];
+        for group in order.chunks(EMBED_BATCH) {
+            let batch: Vec<String> = group.iter().map(|&i| format!("passage: {}", texts[i])).collect();
+            let vecs = self.with(|m| m.embed_batch(&batch))?;
+            for (v, &orig) in vecs.into_iter().zip(group) {
+                out[orig] = v;
+            }
+        }
+        Ok(out)
     }
     fn embed_query(&mut self, text: &str) -> Result<Vec<f32>, BoxError> {
         self.with(|m| m.embed_query(text))
@@ -377,6 +450,26 @@ mod tests {
         let l = loads.clone();
         cache.with(move || { l.fetch_add(1, Ordering::SeqCst); Ok(7) }, |x| Ok(*x)).unwrap();
         assert_eq!(loads.load(Ordering::SeqCst), 2, "loaded again after being unloaded");
+    }
+
+    #[test]
+    fn idle_cache_try_with_loaded_never_loads() {
+        let cache: Arc<IdleCache<u32>> = IdleCache::new(Duration::from_secs(60));
+        assert!(cache.try_with_loaded(|x| Ok(*x)).is_none());
+        cache.with(|| Ok(42), |x| Ok(*x)).unwrap();
+        assert_eq!(cache.try_with_loaded(|x| Ok(*x + 1)).unwrap().unwrap(), 43);
+    }
+
+    #[test]
+    fn model_ready_rejects_empty_files() {
+        let dir = std::env::temp_dir().join(format!("seekr-mready-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, _) in FILES {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+        assert!(!model_ready(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

@@ -50,8 +50,23 @@ mod imp {
     }
 
     pub fn available() -> bool {
-        static OK: OnceLock<bool> = OnceLock::new();
-        *OK.get_or_init(|| on_worker(|| OcrEngine::TryCreateFromUserProfileLanguages().is_ok()).unwrap_or(false))
+        use std::time::{Duration, Instant};
+        static STATE: OnceLock<Mutex<Option<(bool, Instant)>>> = OnceLock::new();
+        let m = STATE.get_or_init(|| Mutex::new(None));
+        if let Ok(g) = m.lock() {
+            if let Some((ok, checked_at)) = *g {
+                // Keep `true` permanently; re-check `false` occasionally so a newly installed
+                // OCR language pack works without restarting Seekr.
+                if ok || checked_at.elapsed() < Duration::from_secs(30) {
+                    return ok;
+                }
+            }
+        }
+        let ok = on_worker(|| OcrEngine::TryCreateFromUserProfileLanguages().is_ok()).unwrap_or(false);
+        if let Ok(mut g) = m.lock() {
+            *g = Some((ok, Instant::now()));
+        }
+        ok
     }
 
     pub fn ocr_image_bytes(data: &[u8]) -> Result<String, BoxError> {

@@ -85,25 +85,31 @@ impl Store {
     }
 
     // --- model compatibility ---
+    fn ensure_meta_or_reset(&mut self, key: &str, value: &str) -> Result<bool> {
+        let current: Option<String> = self
+            .con
+            .query_row("SELECT value FROM meta WHERE key=?1", [key], |r| r.get(0))
+            .ok();
+        if current.as_deref() == Some(value) {
+            return Ok(false);
+        }
+        let tx = self.con.unchecked_transaction()?;
+        let reset = tx.query_row("SELECT COUNT(*) FROM files", [], |r| r.get::<_, i64>(0))? > 0;
+        if reset {
+            for t in ["chunks_fts", "vectors", "chunks", "files"] {
+                tx.execute(&format!("DELETE FROM {t}"), [])?;
+            }
+        }
+        tx.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?1,?2)", params![key, value])?;
+        tx.commit()?;
+        self.matrix = None;
+        Ok(reset)
+    }
+
     /// Make sure every stored vector comes from `model_id`. Returns true if the index was reset
     /// (vectors from another model are not comparable; files indexed without a model have none).
     pub fn ensure_model(&mut self, model_id: &str) -> Result<bool> {
-        let current: Option<String> = self
-            .con
-            .query_row("SELECT value FROM meta WHERE key='embedder'", [], |r| r.get(0))
-            .ok();
-        if current.as_deref() == Some(model_id) {
-            return Ok(false);
-        }
-        let reset = self.stats()?.files > 0;
-        if reset {
-            for t in ["chunks_fts", "vectors", "chunks", "files"] {
-                self.con.execute(&format!("DELETE FROM {t}"), [])?;
-            }
-        }
-        self.con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('embedder',?1)", [model_id])?;
-        self.matrix = None;
-        Ok(reset)
+        self.ensure_meta_or_reset("embedder", model_id)
     }
 
     pub fn meta_get(&self, key: &str) -> Option<String> {
@@ -112,20 +118,7 @@ impl Store {
 
     /// Reset the index when the text extractor changed (old rows may hold garbage text).
     pub fn ensure_extractor(&mut self, version: &str) -> Result<bool> {
-        let current: Option<String> =
-            self.con.query_row("SELECT value FROM meta WHERE key='extractor'", [], |r| r.get(0)).ok();
-        if current.as_deref() == Some(version) {
-            return Ok(false);
-        }
-        let reset = self.stats()?.files > 0;
-        if reset {
-            for t in ["chunks_fts", "vectors", "chunks", "files"] {
-                self.con.execute(&format!("DELETE FROM {t}"), [])?;
-            }
-        }
-        self.con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('extractor',?1)", [version])?;
-        self.matrix = None;
-        Ok(reset)
+        self.ensure_meta_or_reset("extractor", version)
     }
 
     // --- files ---
@@ -156,12 +149,31 @@ impl Store {
 
     /// Remove every indexed file inside `root` (the folder itself or anything below it).
     pub fn remove_under(&mut self, root: &str) -> Result<usize> {
-        let prefix = format!("{}{}", root.trim_end_matches(['\\', '/']), std::path::MAIN_SEPARATOR);
-        let doomed: Vec<String> =
-            self.all_file_states()?.into_keys().filter(|p| p == root || p.starts_with(&prefix)).collect();
-        for p in &doomed {
-            self.delete_file(p)?;
+        let doomed: Vec<i64> = {
+            let mut st = self.con.prepare("SELECT id, path FROM files")?;
+            let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (id, p) = row?;
+                if crate::path_under(&p, root) {
+                    out.push(id);
+                }
+            }
+            out
+        };
+        if doomed.is_empty() {
+            return Ok(0);
         }
+        let tx = self.con.unchecked_transaction()?;
+        {
+            let mut del_fts = tx.prepare_cached("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE file_id=?1)")?;
+            let mut del_file = tx.prepare_cached("DELETE FROM files WHERE id=?1")?;
+            for &id in &doomed {
+                del_fts.execute([id])?;
+                del_file.execute([id])?; // chunks + vectors cascade
+            }
+        }
+        tx.commit()?;
         self.matrix = None;
         Ok(doomed.len())
     }
@@ -227,15 +239,16 @@ impl Store {
         rows.collect()
     }
 
-    /// Read every vector with a separate read-only connection (safe to call from a thread).
-    pub fn read_matrix(path: &str) -> Result<Matrix> {
-        let con = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    fn read_matrix_from(con: &Connection) -> Result<Matrix> {
         let mut st = con.prepare("SELECT chunk_id, vec FROM vectors ORDER BY chunk_id")?;
         let mut m = Matrix::default();
         let mut rows = st.query([])?;
         while let Some(r) = rows.next()? {
             let id: i64 = r.get(0)?;
             let blob: Vec<u8> = r.get(1)?;
+            if blob.is_empty() || blob.len() % 4 != 0 {
+                continue;
+            }
             let dim = blob.len() / 4;
             if m.dim == 0 {
                 m.dim = dim;
@@ -249,6 +262,12 @@ impl Store {
         Ok(m)
     }
 
+    /// Read every vector with a separate read-only connection (safe to call from a thread).
+    pub fn read_matrix(path: &str) -> Result<Matrix> {
+        let con = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Store::read_matrix_from(&con)
+    }
+
     pub fn set_matrix(&mut self, m: Matrix) {
         self.matrix = Some(Arc::new(m));
     }
@@ -257,26 +276,22 @@ impl Store {
         self.matrix.is_some()
     }
 
+    /// Insert a raw vector directly (used in tests for checking dim mismatch handling).
+    #[cfg(test)]
+    fn insert_raw_vector(&self, chunk_id: i64, bytes: &[u8]) -> Result<()> {
+        self.con.execute("INSERT OR REPLACE INTO vectors(chunk_id,vec) VALUES(?1,?2)", params![chunk_id, bytes])?;
+        Ok(())
+    }
+
     fn matrix(&mut self) -> Result<Arc<Matrix>> {
         if self.matrix.is_none() {
-            if self.path == ":memory:" {
+            let m = if self.path == ":memory:" {
                 // An in-memory database cannot be reopened: read through our own connection.
-                let mut st = self.con.prepare("SELECT chunk_id, vec FROM vectors ORDER BY chunk_id")?;
-                let mut m = Matrix::default();
-                let mut rows = st.query([])?;
-                while let Some(r) = rows.next()? {
-                    let id: i64 = r.get(0)?;
-                    let blob: Vec<u8> = r.get(1)?;
-                    m.dim = blob.len() / 4;
-                    m.ids.push(id);
-                    m.data.extend(blob.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])));
-                }
-                drop(rows);
-                drop(st);
-                self.matrix = Some(Arc::new(m));
+                Store::read_matrix_from(&self.con)?
             } else {
-                self.matrix = Some(Arc::new(Store::read_matrix(&self.path)?));
-            }
+                Store::read_matrix(&self.path)?
+            };
+            self.matrix = Some(Arc::new(m));
         }
         Ok(self.matrix.clone().unwrap())
     }
@@ -303,18 +318,23 @@ impl Store {
     }
 
     pub fn chunks(&self, ids: &[i64]) -> Result<HashMap<i64, ChunkRow>> {
-        if ids.is_empty() {
-            return Ok(HashMap::new());
+        const CHUNK_VARS: usize = 900;
+        let mut out = HashMap::with_capacity(ids.len());
+        for batch in ids.chunks(CHUNK_VARS) {
+            let marks = vec!["?"; batch.len()].join(",");
+            let sql = format!(
+                "SELECT c.id, f.path, c.location, c.text FROM chunks c JOIN files f ON f.id=c.file_id WHERE c.id IN ({marks})"
+            );
+            let mut st = self.con.prepare(&sql)?;
+            let rows = st.query_map(rusqlite::params_from_iter(batch.iter()), |r| {
+                Ok((r.get::<_, i64>(0)?, ChunkRow { path: r.get(1)?, location: r.get(2)?, text: r.get(3)? }))
+            })?;
+            for row in rows {
+                let (id, cr) = row?;
+                out.insert(id, cr);
+            }
         }
-        let marks = vec!["?"; ids.len()].join(",");
-        let sql = format!(
-            "SELECT c.id, f.path, c.location, c.text FROM chunks c JOIN files f ON f.id=c.file_id WHERE c.id IN ({marks})"
-        );
-        let mut st = self.con.prepare(&sql)?;
-        let rows = st.query_map(rusqlite::params_from_iter(ids.iter()), |r| {
-            Ok((r.get::<_, i64>(0)?, ChunkRow { path: r.get(1)?, location: r.get(2)?, text: r.get(3)? }))
-        })?;
-        rows.collect()
+        Ok(out)
     }
 }
 
@@ -347,5 +367,29 @@ mod tests {
         s.add_file("b.txt", 1.0, 1, "txt", &[("".into(), "x".into())], None).unwrap();
         s.remove_file("b.txt").unwrap();
         assert_eq!(s.stats().unwrap().chunks, 0);
+    }
+
+    #[test]
+    fn memory_matrix_skips_mismatched_dims() {
+        let mut s = Store::memory().unwrap();
+        let v = vec![unit(&[1.0, 0.0]), unit(&[0.0, 1.0])];
+        s.add_file("a.txt", 1.0, 1, "txt", &[("".into(), "one".into()), ("".into(), "two".into())], Some(&v)).unwrap();
+        s.insert_raw_vector(2, &vec_to_bytes(&[1.0, 0.0, 0.0])).unwrap(); // 3-dim mismatch
+        s.matrix = None;
+        let sem = s.semantic(&[1.0, 0.0], 5).unwrap();
+        assert_eq!(sem.len(), 1);
+    }
+
+    #[test]
+    fn remove_under_handles_case_on_windows_and_empty_chunks() {
+        let mut s = Store::memory().unwrap();
+        s.add_file(r"C:\Docs\Sub\a.txt", 1.0, 1, "txt", &[("".into(), "hello".into())], None).unwrap();
+        s.add_file(r"C:\DocsOther\b.txt", 1.0, 1, "txt", &[("".into(), "world".into())], None).unwrap();
+        #[cfg(windows)]
+        let removed = s.remove_under(r"c:\docs").unwrap();
+        #[cfg(not(windows))]
+        let removed = s.remove_under(r"C:\Docs").unwrap();
+        assert_eq!(removed, 1);
+        assert_eq!(s.stats().unwrap().files, 1);
     }
 }

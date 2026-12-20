@@ -1,6 +1,6 @@
-; Inno Setup: ISCC /DAppVersion=0.5.1 packaging\installer.iss  →  dist\Seekr-Setup-<version>.exe
+; Inno Setup: ISCC /DAppVersion=0.6.0 packaging\installer.iss  →  dist\Seekr-Setup-<version>.exe
 #ifndef AppVersion
-  #define AppVersion "0.5.1"
+  #define AppVersion "0.6.0"
 #endif
 
 [Setup]
@@ -49,6 +49,7 @@ turkish.DownloadModel=Anlamsal arama modelini şimdi indir (~60 MB, internet ger
 turkish.SemanticSearch=Anlamsal arama:
 
 [UninstallDelete]
+; Only the downloaded model is removed on uninstall; index.db, settings.json and seekr.log are kept.
 Type: filesandordirs; Name: "{localappdata}\Seekr\models"
 
 [Run]

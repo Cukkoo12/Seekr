@@ -5,7 +5,7 @@ use crate::db::Store;
 use crate::embed::Embedder;
 use crate::extract::{extract, supported};
 use std::collections::HashSet;
-use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
@@ -31,8 +31,11 @@ pub fn normalize(p: &Path) -> PathBuf {
 }
 
 pub fn iter_files(roots: &[PathBuf]) -> impl Iterator<Item = PathBuf> + '_ {
-    roots.iter().flat_map(|root| {
-        let single = root.is_file().then(|| root.clone()).filter(|p| supported(p));
+    roots.iter().flat_map(|root| -> Box<dyn Iterator<Item = PathBuf>> {
+        if root.is_file() {
+            let item = supported(root).then(|| root.clone());
+            return Box::new(item.into_iter());
+        }
         let walk = WalkDir::new(root)
             .into_iter()
             .filter_entry(|e| {
@@ -50,8 +53,7 @@ pub fn iter_files(roots: &[PathBuf]) -> impl Iterator<Item = PathBuf> + '_ {
                 let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 supported(p) && !name.starts_with("~$") && !name.starts_with('.')
             });
-        let walked: Vec<PathBuf> = if root.is_file() { vec![] } else { walk.collect() };
-        single.into_iter().chain(walked)
+        Box::new(walk)
     })
 }
 
@@ -97,7 +99,8 @@ pub fn apply_changes(
     }
     let mut files: Vec<PathBuf> = Vec::new();
     for p in paths {
-        let Some(root) = roots.iter().find(|r| p.starts_with(r)) else { continue };
+        let p_str = p.to_string_lossy();
+        let Some(root) = roots.iter().find(|r| crate::path_under(&p_str, &r.to_string_lossy())) else { continue };
         if is_ignored(p, root) {
             continue;
         }
@@ -109,9 +112,9 @@ pub fn apply_changes(
             }
         } else {
             // gone: a deleted file, or a deleted/renamed folder
-            match store.remove_under(&p.to_string_lossy()) {
+            match store.remove_under(&p_str) {
                 Ok(n) => rep.removed += n,
-                Err(e) => rep.errors.push((p.to_string_lossy().to_string(), e.to_string())),
+                Err(e) => rep.errors.push((p_str.to_string(), e.to_string())),
             }
         }
     }
@@ -135,16 +138,24 @@ pub fn index_file(
 ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
     let md = std::fs::metadata(path)?;
     let key = path.to_string_lossy().to_string();
+    let kind = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let chunks = chunk_pairs(&extract(path)?);
     if chunks.is_empty() {
-        store.remove_file(&key)?;
+        // Record empty non-image files (and images when OCR ran) with 0 chunks so startup scans
+        // don't re-parse or re-OCR them until mtime/size changes. Leave images unrecorded when
+        // OCR is missing so they get indexed automatically once an OCR pack is installed.
+        let image_without_ocr = crate::extract::is_image(path) && !crate::extract::ocr::available();
+        if image_without_ocr {
+            store.remove_file(&key)?;
+        } else {
+            store.add_file(&key, mtime_secs(&md), md.len() as i64, &kind, &[], None)?;
+        }
         return Ok(false);
     }
     let vectors = match embedder {
         Some(e) => Some(e.embed_passages(&chunks.iter().map(|(_, t)| t.clone()).collect::<Vec<_>>())?),
         None => None,
     };
-    let kind = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     store.add_file(&key, mtime_secs(&md), md.len() as i64, &kind, &chunks, vectors.as_deref())?;
     Ok(true)
 }
@@ -217,13 +228,19 @@ fn flush_batch(
     let mut offset = 0;
     for (idx, chunks) in batch.drain(..) {
         let t = &todo[idx];
+        let kind = t.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         if chunks.is_empty() {
-            let _ = store.remove_file(&t.key); // nothing readable in it (any older version goes away)
+            let image_without_ocr = crate::extract::is_image(&t.path) && !crate::extract::ocr::available();
+            if image_without_ocr {
+                let _ = store.remove_file(&t.key);
+            } else {
+                let _ = store.add_file(&t.key, t.mtime, t.size, &kind, &[], None);
+            }
+            rep.skipped += 1;
             continue;
         }
         let slice = vectors.as_ref().map(|v| &v[offset..offset + chunks.len()]);
         offset += chunks.len();
-        let kind = t.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         match store.add_file(&t.key, t.mtime, t.size, &kind, &chunks, slice) {
             Ok(()) => {
                 if t.existed {
@@ -310,7 +327,7 @@ fn run_pipeline(
 
 pub fn index_paths(
     store: &mut Store,
-    mut embedder: Option<&mut dyn Embedder>,
+    embedder: Option<&mut dyn Embedder>,
     roots: &[PathBuf],
     progress: &mut dyn FnMut(&str, bool), // (path, true = being (re)indexed, false = unchanged/skipped)
     prune: bool,
@@ -321,10 +338,19 @@ pub fn index_paths(
         Ok(r) => rep.rebuilt = r,
         Err(e) => rep.errors.push((String::new(), e.to_string())),
     }
-    if let Some(e) = embedder.as_deref() {
-        match store.ensure_model(e.model_id()) {
-            Ok(r) => rep.rebuilt |= r,
-            Err(e) => rep.errors.push((String::new(), e.to_string())),
+    let mut embedder = embedder;
+    if let Some(e) = embedder.as_deref_mut() {
+        // Verify the model loads before calling ensure_model: otherwise a corrupt model/DLL
+        // would wipe a working keyword index and then fail to rebuild it.
+        match e.ensure_ready() {
+            Ok(()) => match store.ensure_model(e.model_id()) {
+                Ok(r) => rep.rebuilt |= r,
+                Err(e) => rep.errors.push((String::new(), e.to_string())),
+            },
+            Err(err) => {
+                rep.errors.push((String::new(), err.to_string()));
+                embedder = None;
+            }
         }
     }
     let known = store.all_file_states().unwrap_or_default();
@@ -336,7 +362,7 @@ pub fn index_paths(
             return rep; // stopped by the user: do not prune a partial scan
         }
         let key = p.to_string_lossy().to_string();
-        seen.insert(key.clone());
+        seen.insert(crate::path_key(&key));
         let md = match std::fs::metadata(&p) {
             Ok(md) => md,
             Err(e) => {
@@ -359,10 +385,8 @@ pub fn index_paths(
     }
     if prune {
         let roots_s: Vec<String> = roots.iter().map(|r| r.to_string_lossy().to_string()).collect();
-        let prefixes: Vec<String> =
-            roots_s.iter().map(|r| format!("{}{}", r.trim_end_matches(['\\', '/']), MAIN_SEPARATOR)).collect();
         for key in known.keys() {
-            if !seen.contains(key) && (roots_s.contains(key) || prefixes.iter().any(|p| key.starts_with(p.as_str()))) {
+            if !seen.contains(&crate::path_key(key)) && roots_s.iter().any(|r| crate::path_under(key, r)) {
                 if store.remove_file(key).is_ok() {
                     rep.removed += 1;
                 }

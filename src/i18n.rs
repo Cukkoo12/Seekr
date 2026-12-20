@@ -46,7 +46,9 @@ pub fn lang() -> &'static str {
 }
 
 pub fn set_lang(code: &str) {
-    LANG.store(normalize(code).unwrap_or(0), Ordering::Relaxed);
+    if let Some(l) = normalize(code) {
+        LANG.store(l, Ordering::Relaxed);
+    }
 }
 
 fn lookup(key: &str, tr: bool) -> Option<&'static str> {
@@ -96,7 +98,7 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("cli.help.stats", "index statistics", "indeks istatistikleri"),
     ("cli.help.limit", "maximum number of results", "en fazla sonuç sayısı"),
     ("cli.model_ready", "Model ready.", "Model hazır."),
-    ("cli.no_model", "Note: no semantic model, keyword search only. Download it with `seekr model`.", "Not: anlamsal model yok, yalnızca kelime araması. `seekr model` ile indirin."),
+    ("cli.no_model", "Note: no semantic model, keyword search only. Download it with `Seekr.exe model`.", "Not: anlamsal model yok, yalnızca kelime araması. `Seekr.exe model` ile indirin."),
     ("cli.index_report", "Added {added}, updated {updated}, removed {removed}, skipped {skipped}, errors {errors}", "Eklenen {added}, güncellenen {updated}, silinen {removed}, atlanan {skipped}, hata {errors}"),
     ("cli.no_results", "No results.", "Sonuç yok."),
     ("cli.stats", "Files: {files} · chunks: {chunks} · vectors: {vectors}", "Dosya: {files} · parça: {chunks} · vektör: {vectors}"),
@@ -113,6 +115,7 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("ui.mode.keyword", "keyword only (model not downloaded)", "yalnızca kelime (model indirilmedi)"),
     ("ui.summary", "{folders} folders · {files} files · {chunks} chunks · mode: {mode}", "{folders} klasör · {files} dosya · {chunks} parça · mod: {mode}"),
     ("ui.results", "{n} results", "{n} sonuç"),
+    ("ui.result_one", "1 result", "1 sonuç"),
     ("ui.download_model", "Download model", "Modeli indir"),
     ("ui.model_missing_tip", "Semantic search needs a one-time ~60 MB model download.", "Anlamsal arama için bir kereye mahsus ~60 MB model indirilmesi gerekir."),
     ("ui.model_ready", "Semantic model ready.", "Anlamsal model hazır."),
@@ -135,8 +138,29 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("ui.show_in_folder", "Show in folder", "Klasörde göster"),
     ("ui.copy_path", "Copy path", "Yolu kopyala"),
     ("ui.footer.files", "{n} files", "{n} dosya"),
+    ("ui.footer.file_one", "1 file", "1 dosya"),
+    ("ui.footer.folders", "{n} folders", "{n} klasör"),
+    ("ui.footer.folder_one", "1 folder", "1 klasör"),
     ("ui.footer.semantic_on", "Semantic search on", "Anlam araması açık"),
     ("ui.footer.semantic_off", "Keyword search only", "Yalnızca kelime araması"),
+    ("ui.reloading_model", "Loading semantic model…", "Anlam modeli yükleniyor…"),
+    ("ui.clear", "Clear", "Temizle"),
+    ("ui.model.title", "Semantic search model", "Anlamsal arama modeli"),
+    ("ui.model.ready_desc", "Ready on disk (~60 MB). Runs offline on CPU.", "Diskte hazır (~60 MB). CPU üzerinde çevrimdışı çalışır."),
+    ("ui.model.missing_desc", "Optional ~60 MB download to search by meaning, not only exact words.", "Yalnızca birebir kelimelerle değil anlamla da aramak için isteğe bağlı ~60 MB indirme."),
+    ("ui.key.move", "move", "gezin"),
+    ("ui.key.open", "open", "aç"),
+    ("ui.key.clear", "clear", "temizle"),
+    ("ui.key.settings", "settings", "ayarlar"),
+    ("ui.feature.hybrid", "Keyword + meaning", "Kelime + anlam"),
+    ("ui.feature.hybrid_desc", "Exact words and related ideas ranked together.", "Birebir kelimeler ve ilgili kavramlar birlikte sıralanır."),
+    ("ui.feature.turkish", "Turkish-aware", "Türkçe uyumlu"),
+    ("ui.feature.turkish_desc", "calisma finds çalışma and ÇALIŞMA.", "calisma yazınca çalışma ve ÇALIŞMA bulunur."),
+    ("ui.feature.formats", "Docs & OCR", "Belge ve OCR"),
+    ("ui.feature.formats_desc", "PDF, Word, RTF, HTML, text, and scanned images.", "PDF, Word, RTF, HTML, metin ve taranmış görseller."),
+    ("ui.privacy_short", "100% local · offline", "%100 yerel · çevrimdışı"),
+    ("ui.about.subtitle", "Local hybrid file content search", "Yerel hibrit dosya içeriği arama"),
+    ("ui.empty.tip", "Tip: press Ctrl+, anytime for language, theme, and logs.", "İpucu: dil, tema ve günlükler için istediğiniz an Ctrl+, kullanın."),
     ("ui.removed", "Folder removed from the index.", "Klasör indeksten kaldırıldı."),
     ("ui.settings", "Settings", "Ayarlar"),
     ("ui.theme", "Appearance", "Görünüm"),

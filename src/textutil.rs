@@ -120,11 +120,12 @@ pub fn words_with_tokens(text: &str) -> (Vec<&str>, Vec<Vec<String>>) {
     }
 }
 
-/// A short excerpt (≤ `width` chars) around the first query-word match.
+/// A short excerpt (≤ `width` chars) around the first query-word match (exact or prefix, like highlight/FTS).
 pub fn snippet(text: &str, query: &str, width: usize) -> String {
-    let qt: std::collections::HashSet<String> = tokens(query).into_iter().collect();
+    let qt = tokens(query);
     let (words, wt) = words_with_tokens(text);
-    let pos = wt.iter().position(|ts| ts.iter().any(|t| qt.contains(t))).unwrap_or(0);
+    let matches_token = |t: &String| qt.iter().any(|q| (q.chars().count() >= 2 && t.starts_with(q.as_str())) || t == q);
+    let pos = wt.iter().position(|ts| ts.iter().any(matches_token)).unwrap_or(0);
     let start = pos.saturating_sub(12);
     let end = (start + 40).min(words.len());
     let out = words[start..end].join(" ");
@@ -190,6 +191,14 @@ mod tests {
         let spans = highlight_spans(t, "butce raporu");
         let marked: Vec<&str> = spans.iter().map(|&(s, e)| &t[s..e]).collect();
         assert_eq!(marked, vec!["bütçe", "raporunu"]);
+    }
+
+    #[test]
+    fn snippet_centers_on_prefix_match() {
+        let lead = (0..60).map(|i| format!("kelime{i}")).collect::<Vec<_>>().join(" ");
+        let t = format!("{lead} bütçe raporlarımızı onayladık devamı burada");
+        let s = snippet(&t, "rapor", 160);
+        assert!(s.contains("raporlarımızı"), "expected prefix match in snippet: {s}");
     }
 
     #[test]

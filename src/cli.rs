@@ -1,6 +1,6 @@
 //! Command-line interface: index | search | model | stats
 
-use clap::{Arg, ArgAction, Command};
+use clap::{Arg, Command};
 use crate::config::{db_path, model_dir};
 use crate::db::Store;
 use crate::embed::{Embedder, SharedEmbedder, download_model};
@@ -18,14 +18,26 @@ fn load_embedder() -> Option<SharedEmbedder> {
 
 /// Run the CLI with `args` (including the program name). Returns the process exit code.
 pub fn main(args: Vec<String>) -> i32 {
-    // pick the language before clap builds its localized help
-    for (i, a) in args.iter().enumerate() {
+    // Pick the language before clap builds its localized help; stop scanning once a subcommand
+    // or `--` begins so a search query like `--lang` cannot alter the language.
+    let mut skip_next = false;
+    for (i, a) in args.iter().enumerate().skip(1) {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if a == "--" {
+            break;
+        }
         if a == "--lang" {
-            if let Some(v) = args.get(i + 1) {
+            if let Some(v) = args.get(i + 1).filter(|v| matches!(v.as_str(), "en" | "tr")) {
                 set_lang(v);
             }
-        } else if let Some(v) = a.strip_prefix("--lang=") {
+            skip_next = true;
+        } else if let Some(v) = a.strip_prefix("--lang=").filter(|v| matches!(*v, "en" | "tr")) {
             set_lang(v);
+        } else if !a.starts_with('-') {
+            break;
         }
     }
     let cmd = Command::new("seekr")
@@ -45,8 +57,7 @@ pub fn main(args: Vec<String>) -> i32 {
                 .arg(Arg::new("n").short('n').default_value("10").value_parser(clap::value_parser!(usize)).help(t("cli.help.limit", &[]))),
         )
         .subcommand(Command::new("model").about(t("cli.help.model", &[])))
-        .subcommand(Command::new("stats").about(t("cli.help.stats", &[])))
-        .arg(Arg::new("_unused").long("_unused").action(ArgAction::SetTrue).hide(true));
+        .subcommand(Command::new("stats").about(t("cli.help.stats", &[])));
     let m = cmd.get_matches_from(args);
 
     let code = match m.subcommand() {
@@ -138,13 +149,16 @@ fn run(cmd: &str, sub: &clap::ArgMatches) -> i32 {
                 }
             }
         }
-        _ => {
-            let s = store.stats().unwrap_or_default();
-            println!(
+        _ => match store.stats() {
+            Ok(s) => println!(
                 "{}",
                 t("cli.stats", &[("files", &s.files.to_string()), ("chunks", &s.chunks.to_string()), ("vectors", &s.vectors.to_string())])
-            );
-        }
+            ),
+            Err(e) => {
+                eprintln!("{}", t("ui.error", &[("err", &e.to_string())]));
+                return 1;
+            }
+        },
     }
     0
 }

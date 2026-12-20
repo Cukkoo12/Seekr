@@ -1,6 +1,7 @@
 use super::ocr;
 use crate::embed::BoxError;
 use std::path::Path;
+use std::sync::Arc;
 
 const MIN_LETTERS: usize = 25;
 
@@ -15,7 +16,7 @@ fn unreadable(text: &str) -> bool {
 
 /// Text layer per page; pages without usable text are rendered by Windows and read with OCR.
 pub fn read(path: &Path) -> Result<Vec<(String, String)>, BoxError> {
-    let bytes = std::fs::read(path)?;
+    let bytes: Arc<[u8]> = std::fs::read(path)?.into();
     let extracted = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem_by_pages(&bytes));
     let text_failed = !matches!(extracted, Ok(Ok(_)));
     let text_pages: Vec<String> = extracted.ok().and_then(|r| r.ok()).unwrap_or_default();
@@ -60,11 +61,13 @@ pub fn read(path: &Path) -> Result<Vec<(String, String)>, BoxError> {
 mod winpdf {
     use super::ocr;
     use std::collections::HashMap;
+    use std::sync::Arc;
     use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
     use windows::Storage::Streams::{DataReader, DataWriter, IRandomAccessStream, InMemoryRandomAccessStream};
     use windows::core::Interface;
 
     const RENDER_WIDTH: f32 = 1800.0; // ~200 dpi on an A4 page
+    const MAX_RENDER_HEIGHT: f32 = 9000.0;
 
     fn open(bytes: &[u8]) -> windows::core::Result<PdfDocument> {
         let stream = InMemoryRandomAccessStream::new()?;
@@ -81,10 +84,12 @@ mod winpdf {
     fn render_png(doc: &PdfDocument, index: u32) -> windows::core::Result<Vec<u8>> {
         let page = doc.GetPage(index)?;
         let size = page.Size()?;
-        let scale = RENDER_WIDTH / size.Width.max(1.0);
+        let (pw, ph) = (size.Width.max(1.0), size.Height.max(1.0));
+        // Preserve aspect ratio even for very tall/narrow pages.
+        let scale = (RENDER_WIDTH / pw).min(MAX_RENDER_HEIGHT / ph);
         let opts = PdfPageRenderOptions::new()?;
-        opts.SetDestinationWidth(RENDER_WIDTH as u32)?;
-        opts.SetDestinationHeight(((size.Height * scale) as u32).clamp(1, 9000))?;
+        opts.SetDestinationWidth(((pw * scale).round() as u32).max(1))?;
+        opts.SetDestinationHeight(((ph * scale).round() as u32).max(1))?;
         let out = InMemoryRandomAccessStream::new()?;
         let out_rs: IRandomAccessStream = out.cast()?;
         page.RenderWithOptionsToStreamAsync(&out_rs, &opts)?.join()?;
@@ -96,14 +101,14 @@ mod winpdf {
         Ok(png)
     }
 
-    pub fn page_count(bytes: &[u8]) -> usize {
-        let bytes = bytes.to_vec();
+    pub fn page_count(bytes: &Arc<[u8]>) -> usize {
+        let bytes = Arc::clone(bytes);
         ocr::on_worker(move || open(&bytes).and_then(|d| d.PageCount()).unwrap_or(0) as usize).unwrap_or(0)
     }
 
     /// OCR text of the given 0-based pages (pages that fail are simply missing from the result).
-    pub fn ocr_pages(bytes: &[u8], pages: &[usize]) -> HashMap<usize, String> {
-        let (bytes, pages) = (bytes.to_vec(), pages.to_vec());
+    pub fn ocr_pages(bytes: &Arc<[u8]>, pages: &[usize]) -> HashMap<usize, String> {
+        let (bytes, pages) = (Arc::clone(bytes), pages.to_vec());
         ocr::on_worker(move || {
             let mut out = HashMap::new();
             let Ok(doc) = open(&bytes) else { return out };
@@ -123,17 +128,18 @@ mod winpdf {
 #[cfg(not(windows))]
 mod winpdf {
     use std::collections::HashMap;
-    pub fn page_count(_: &[u8]) -> usize {
+    use std::sync::Arc;
+    pub fn page_count(_: &Arc<[u8]>) -> usize {
         0
     }
-    pub fn ocr_pages(_: &[u8], _: &[usize]) -> HashMap<usize, String> {
+    pub fn ocr_pages(_: &Arc<[u8]>, _: &[usize]) -> HashMap<usize, String> {
         HashMap::new()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::unreadable;
+    use super::{raw_to_bmp, unreadable};
 
     #[test]
     fn debris_pages_are_detected() {
@@ -142,6 +148,13 @@ mod tests {
         assert!(unreadable(""));
         assert!(unreadable("\u{1}\u{2}\u{3} ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ ####"));
         assert!(!unreadable("Birinci sayfa: merhaba dunya, bu satir yeterince uzun bir metindir."));
+    }
+
+    #[test]
+    fn raw_to_bmp_rejects_overflow_and_invalid_dims() {
+        assert!(raw_to_bmp(&[0; 16], 0, 1, 3).is_none());
+        assert!(raw_to_bmp(&[0; 16], usize::MAX, 2, 3).is_none());
+        assert!(raw_to_bmp(&[1, 2, 3], 1, 1, 3).is_some());
     }
 }
 
@@ -190,15 +203,26 @@ fn encode_image(doc: &lopdf::Document, img: &lopdf::xobject::PdfImage) -> Option
         _ => return None,
     };
     let raw = stream.decompressed_content_with_limit(LIMIT).ok()?;
-    raw_to_bmp(&raw, img.width as usize, img.height as usize, channels)
+    let (Ok(w), Ok(h)) = (usize::try_from(img.width), usize::try_from(img.height)) else {
+        return None;
+    };
+    raw_to_bmp(&raw, w, h, channels)
 }
 
 fn raw_to_bmp(raw: &[u8], w: usize, h: usize, channels: usize) -> Option<Vec<u8>> {
-    if raw.len() < w * h * channels || w == 0 || h == 0 {
+    const LIMIT: usize = 256 * 1024 * 1024;
+    if w == 0 || h == 0 || !matches!(channels, 1 | 3) {
         return None;
     }
-    let row_len = (w * 3).div_ceil(4) * 4;
-    let size = 54 + row_len * h;
+    let expected = w.checked_mul(h)?.checked_mul(channels)?;
+    if raw.len() < expected {
+        return None;
+    }
+    let row_len = w.checked_mul(3)?.checked_add(3)? & !3;
+    let size = 54usize.checked_add(row_len.checked_mul(h)?)?;
+    if size > LIMIT || w > i32::MAX as usize || h > i32::MAX as usize || size > u32::MAX as usize {
+        return None;
+    }
     let mut bmp = Vec::with_capacity(size);
     bmp.extend_from_slice(b"BM");
     bmp.extend_from_slice(&(size as u32).to_le_bytes());

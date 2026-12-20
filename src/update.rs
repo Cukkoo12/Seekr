@@ -53,8 +53,8 @@ mod tests {
 
     #[test]
     fn github_json_is_parsed() {
-        let r = parse_release(r#"{"tag_name":"v0.5.0","html_url":"https://github.com/Cukkoo12/Seekr/releases/tag/v0.5.0","name":"x"}"#).unwrap();
-        assert_eq!(r, Release { version: "0.5.0".into(), url: "https://github.com/Cukkoo12/Seekr/releases/tag/v0.5.0".into() });
+        let r = parse_release(r#"{"tag_name":"v0.5.0","html_url":"https://github.com/Cukkoo12/seekr/releases/tag/v0.5.0","name":"x"}"#).unwrap();
+        assert_eq!(r, Release { version: "0.5.0".into(), url: "https://github.com/Cukkoo12/seekr/releases/tag/v0.5.0".into() });
         assert!(parse_release("{}").is_none());
     }
 }
